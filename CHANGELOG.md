@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-11-30
+
+### Fixed
+
+- Repair changelog and release comparison links ([#152](https://github.com/mParticle/mparticle-flutter-sdk/pull/152))
+
+### Changed
+
+- Use a GitHub App token for release PRs and tags ([#178](https://github.com/mParticle/mparticle-flutter-sdk/pull/178))
+- Keep the CocoaPods iOS build from blocking merges and releases ([#155](https://github.com/mParticle/mparticle-flutter-sdk/pull/155))
+- Bump zizmorcore/zizmor-action from 0.7.1 to 0.8.0 ([#154](https://github.com/mParticle/mparticle-flutter-sdk/pull/154))
+- Fix the CocoaPods iOS setup and Android versions in the README ([#151](https://github.com/mParticle/mparticle-flutter-sdk/pull/151))
+
 ## [2.3.0] - 2026-10-27
 
 ### Added
@@ -139,7 +152,8 @@ See [MIGRATING.md](./MIGRATING.md) for the full 1.x → 2.0 upgrade guide.
   - Identity API (identify, login, logout, and alias)
   - Github Actions - semantic PR title check; plugin building
 
-[unreleased]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.0...HEAD
+[unreleased]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.1...HEAD
+[2.3.1]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.1.0...v2.2.0
