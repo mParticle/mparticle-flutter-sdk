@@ -21,7 +21,7 @@ mParticle Flutter Wrapper
     raise 'mparticle_flutter_sdk.podspec: mparticle-apple-sdk version not found in Package.swift'
   # SDK 9.3 umbrella pod pulls required transitive dependencies.
   s.dependency 'mParticle-Apple-SDK', ">= #{core_version}", "< #{core_version.to_i + 1}.0"
-  s.platform = :ios, '15.6'
+  s.platform = :ios, '15.0'
 
   # Flutter.framework does not contain a i386 slice.
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386' }

@@ -26,6 +26,8 @@ Version 2.0.0 wraps the mParticle Apple SDK 9 on iOS. No Dart source changes are
 
 ### iOS deployment target raised to 15.6
 
+> Later versions lower the iOS minimum back to 15.0, so these steps apply only to versions 2.0.0 through 2.3.0.
+
 The plugin now requires iOS 15.6+. Update the following in your app:
 
 - `ios/Podfile`:
