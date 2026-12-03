@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- iOS: lower the minimum deployment target from 15.6 to 15.0, matching the mParticle Apple SDK and the Rokt SDKs. Nothing in the plugin needs a later iOS version. Apps that already set 15.6 can keep it.
+
 ## [2.3.0] - 2026-10-27
 
 ### Added
