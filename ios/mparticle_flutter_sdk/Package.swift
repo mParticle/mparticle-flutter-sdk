@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "mparticle_flutter_sdk",
     platforms: [
-        .iOS("15.6"),
+        .iOS("15.0"),
     ],
     products: [
         .library(name: "mparticle-flutter-sdk", targets: ["mparticle_flutter_sdk"]),
