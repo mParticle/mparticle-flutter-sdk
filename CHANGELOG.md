@@ -7,9 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-07
+
+### Fixed
+
+- Repair changelog and release comparison links ([#152](https://github.com/mParticle/mparticle-flutter-sdk/pull/152))
+- Lower the iOS minimum deployment target to 15.0 ([#188](https://github.com/mParticle/mparticle-flutter-sdk/pull/188))
+
 ### Changed
 
-- iOS: lower the minimum deployment target from 15.6 to 15.0, matching the mParticle Apple SDK and the Rokt SDKs. Nothing in the plugin needs a later iOS version. Apps that already set 15.6 can keep it.
+- Fix the CocoaPods iOS setup and Android versions in the README ([#151](https://github.com/mParticle/mparticle-flutter-sdk/pull/151))
+- Bump zizmorcore/zizmor-action from 0.7.1 to 0.8.0 ([#154](https://github.com/mParticle/mparticle-flutter-sdk/pull/154))
+- Keep the CocoaPods iOS build from blocking merges and releases ([#155](https://github.com/mParticle/mparticle-flutter-sdk/pull/155))
+- Use a GitHub App token for release PRs and tags ([#178](https://github.com/mParticle/mparticle-flutter-sdk/pull/178))
+- Remove unused cupertino_icons from the example app ([#189](https://github.com/mParticle/mparticle-flutter-sdk/pull/189))
+- Add a version bump script for releases
+- Require an approval before publishing to pub.dev
 
 ## [2.3.0] - 2026-10-27
 
@@ -143,7 +156,8 @@ See [MIGRATING.md](./MIGRATING.md) for the full 1.x → 2.0 upgrade guide.
   - Identity API (identify, login, logout, and alias)
   - Github Actions - semantic PR title check; plugin building
 
-[unreleased]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.0...HEAD
+[unreleased]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.1...HEAD
+[2.3.1]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.1.0...v2.2.0
