@@ -9,26 +9,33 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
-permissions:
-  contents: write
-  id-token: write
+# Read-only by default: only the release job, which waits for a reviewer in pub-dev, can write or request an OIDC token.
+permissions: {}
 
 jobs:
   test:
+    permissions:
+      contents: read
     uses: ./.github/workflows/test.yml
 
   build-android:
     needs: test
+    permissions:
+      contents: read
     uses: ./.github/workflows/build-android.yml
 
   build-ios:
     needs: test
+    permissions:
+      contents: read
     uses: ./.github/workflows/build-ios.yml
 
   release:
     name: Publish and Release
     needs: [build-android, build-ios]
     runs-on: ubuntu-latest
+    # Waits for a required reviewer in the pub-dev environment, which admits v* tags only.
+    environment: pub-dev
     permissions:
       contents: write
       id-token: write
@@ -44,7 +51,7 @@ jobs:
         with:
           flutter-version: ${{ vars.FLUTTER_VERSION }}
           channel: stable
-          cache: true
+          # No cache: the ungated jobs could have saved it.
 
       - uses: ffurrer2/extract-release-notes@273da39a24fb7db106a35526c8162815faffd31d # v3.1.0
         id: extract-release-notes
