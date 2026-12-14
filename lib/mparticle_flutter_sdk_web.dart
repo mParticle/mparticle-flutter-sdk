@@ -2,16 +2,15 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
-// In order to *not* need this ignore, consider extracting the "web" version
-// of your plugin as a separate package, instead of inlining it in the same
-// package as the core of your plugin.
-// ignore: avoid_web_libraries_in_flutter
-import 'dart:js';
-import 'package:mparticle_flutter_sdk/src/web_helpers/identity_helpers.dart'
-    as webIdentityHelpers;
 import 'package:flutter/services.dart';
 import 'package:flutter_web_plugins/flutter_web_plugins.dart';
+import 'package:mparticle_flutter_sdk/src/web_helpers/identity_helpers.dart'
+    as webIdentityHelpers;
+
+JSAny? _jsify(Object? value) => value?.jsify();
 
 /// A web implementation of the MparticleFlutterSdk plugin.
 class MparticleFlutterSdkWeb {
@@ -30,90 +29,88 @@ class MparticleFlutterSdkWeb {
   /// Note: Check the "federated" architecture for a new way of doing this:
   /// https://flutter.dev/go/federated-plugins
   Future<dynamic> handleMethodCall(MethodCall call) async {
-    final mParticle = JsObject.fromBrowserObject(context['mParticle']);
-    final mpIdentity =
-        JsObject.fromBrowserObject(context['mParticle']['Identity']);
-    final mpCommerce =
-        JsObject.fromBrowserObject(context['mParticle']['eCommerce']);
-    final mpConsent =
-        JsObject.fromBrowserObject(context['mParticle']['Consent']);
+    final JSObject mParticle =
+        globalContext.getProperty<JSObject>('mParticle'.toJS);
+    final JSObject mpIdentity =
+        mParticle.getProperty<JSObject>('Identity'.toJS);
+    final JSObject mpCommerce =
+        mParticle.getProperty<JSObject>('eCommerce'.toJS);
+    final JSObject mpConsent = mParticle.getProperty<JSObject>('Consent'.toJS);
 
     // Calls to the mParticle JS Identity methods are async, so we must await
     // a Future that contains a Completer. The Completer completes inside the JS callback
     // Await-ing this function will return the result from the identity calls, and
     // we return this up to the dart layer as a string.
-    Future<String> sendIdentityCall(identityMethod, identityRequest) {
-      const String PLATFORM = 'web';
+    Future<String> sendIdentityCall(
+        String identityMethod, Map<String, dynamic> identityRequest) {
       final completer = Completer<String>();
-      String? mpid;
-      List<Map<String, String?>>? errors;
-      String? previousMpid;
-      int? httpCode;
 
-      mpIdentity.callMethod(identityMethod, [
-        JsObject.jsify(identityRequest),
-        // This callback must parse the httpCode, context, errors, previousMpid,
-        // and mpid based on what httpCode is returned. If the httpCode is -1 through
-        // -5, it is a client side error, and we format the errors array to include it
-        // and set httpCode to null and the message is contained on the result['body'].
-        // A 200 http code will have no errors, and all non-200 http codes have errors
-        // on the result['body']['error'] object.
-        (result) {
-          httpCode = result['httpCode'];
+      final JSFunction callback = ((JSAny? rawResult) {
+        String? mpid;
+        String? previousMpid;
+        int? httpCode;
+        List<Map<String, String?>>? parsedErrors;
+        String? bodyMessage;
 
-          mpid = result?.callMethod('getUser')?.callMethod('getMPID');
+        final JSObject? result =
+            (rawResult != null && !rawResult.isUndefinedOrNull)
+                ? rawResult as JSObject
+                : null;
+
+        if (result != null) {
+          httpCode = webIdentityHelpers
+              .jsAnyToInt(result.getProperty<JSAny?>('httpCode'.toJS));
+
+          final JSAny? rawUser = result.callMethod<JSAny?>('getUser'.toJS);
+          if (rawUser != null && !rawUser.isUndefinedOrNull) {
+            mpid = webIdentityHelpers.jsAnyToString(
+                (rawUser as JSObject).callMethod<JSAny?>('getMPID'.toJS));
+          }
+
           if (identityMethod == 'modify') {
             previousMpid = null;
           } else {
-            previousMpid =
-                result?.callMethod('getPreviousUser')?.callMethod('getMPID');
+            final JSAny? rawPreviousUser =
+                result.callMethod<JSAny?>('getPreviousUser'.toJS);
+            if (rawPreviousUser != null && !rawPreviousUser.isUndefinedOrNull) {
+              previousMpid = webIdentityHelpers.jsAnyToString(
+                  (rawPreviousUser as JSObject)
+                      .callMethod<JSAny?>('getMPID'.toJS));
+            }
           }
 
-          var identityResult = {
-            "mpid": mpid,
-            "http_code": httpCode,
-            "platform": PLATFORM
-          };
-
-          switch (httpCode) {
-            case 200:
-              errors = null;
-              identityResult['previous_mpid'] = previousMpid;
-              break;
-            case 400:
-            case 401:
-            case 429:
-              errors =
-                  webIdentityHelpers.convertJSErrorArraytoDartErrorList(result);
-              break;
-            case -1:
-            case -2:
-            case -3:
-            case -4:
-            case -5:
-              // client side errors for -1 through -5 only have a single error
-              errors = [
-                {'code': httpCode.toString(), 'message': result['body']}
-              ];
-              httpCode = null;
-              break;
-            default:
-              // if the http code is 5xx, error will be on result.body.errors
-              if (httpCode != null && httpCode as int >= 500) {
-                errors = result['body']['errors'];
-              } else {
-                print(
-                    'The httpCode of $httpCode is not covered in the web implementation');
-              }
+          // The mParticle Web SDK maps 401, 429, and 5xx transport failures to
+          // client code -1 with a string result.body; HTTP 400 responses may
+          // carry result.body.errors or capitalized result.body.Errors. We also
+          // handle 401, 429, and 5xx directly in case the JS SDK passes them through.
+          if (httpCode == 400 ||
+              httpCode == 401 ||
+              httpCode == 429 ||
+              (httpCode != null && httpCode >= 500)) {
+            parsedErrors =
+                webIdentityHelpers.convertJSErrorArraytoDartErrorList(result);
+          } else if (httpCode != null && httpCode <= -1 && httpCode >= -5) {
+            bodyMessage = webIdentityHelpers
+                .jsAnyToString(result.getProperty<JSAny?>('body'.toJS));
           }
-
-          if (errors != null) {
-            identityResult['errors'] = errors;
-          }
-
-          completer.complete(jsonEncode(identityResult));
         }
-      ]);
+
+        final Map<String, dynamic> identityResult =
+            webIdentityHelpers.buildWebIdentityResult(
+          httpCode: httpCode,
+          mpid: mpid,
+          previousMpid: previousMpid,
+          bodyMessage: bodyMessage,
+          parsedErrors: parsedErrors,
+        );
+
+        completer.complete(jsonEncode(identityResult));
+      }).toJS;
+
+      mpIdentity.callMethodVarArgs<JSAny?>(
+        identityMethod.toJS,
+        <JSAny?>[identityRequest.jsify(), callback],
+      );
 
       return completer.future;
     }
@@ -121,7 +118,10 @@ class MparticleFlutterSdkWeb {
     switch (call.method) {
       case 'isInitialized':
         try {
-          return mParticle.callMethod('getInstance')['_Store']['isInitialized'];
+          final JSObject instance =
+              mParticle.callMethod<JSObject>('getInstance'.toJS);
+          final JSObject store = instance.getProperty<JSObject>('_Store'.toJS);
+          return store.getProperty<JSAny?>('isInitialized'.toJS)?.dartify();
         } catch (error, stackTrace) {
           throw PlatformException(
               code: 'Unimplemented',
@@ -131,110 +131,116 @@ class MparticleFlutterSdkWeb {
         }
 
       case 'getAppName':
-        return mParticle.callMethod('getAppName');
+        return mParticle.callMethod<JSAny?>('getAppName'.toJS)?.dartify();
       case 'logError':
-        mParticle.callMethod('logError', [
-          call.arguments['eventName'],
-          JsObject.jsify(call.arguments['customAttributes']),
+        mParticle.callMethodVarArgs<JSAny?>('logError'.toJS, <JSAny?>[
+          _jsify(call.arguments['eventName']),
+          _jsify(call.arguments['customAttributes']),
         ]);
         break;
       case 'logEvent':
         var shouldUploadBoolean = call.arguments['shouldUploadEvent'];
         if (shouldUploadBoolean != null) {
-          mParticle.callMethod('logEvent', [
-            call.arguments['eventName'],
-            call.arguments['eventType'],
-            JsObject.jsify(call.arguments['customAttributes']),
-            JsObject.jsify(call.arguments['customFlags']),
-            JsObject.jsify(
-                {'shouldUploadEvent': call.arguments['shouldUploadEvent']})
+          mParticle.callMethodVarArgs<JSAny?>('logEvent'.toJS, <JSAny?>[
+            _jsify(call.arguments['eventName']),
+            _jsify(call.arguments['eventType']),
+            _jsify(call.arguments['customAttributes']),
+            _jsify(call.arguments['customFlags']),
+            _jsify({'shouldUploadEvent': shouldUploadBoolean}),
           ]);
         } else {
-          mParticle.callMethod('logEvent', [
-            call.arguments['eventName'],
-            call.arguments['eventType'],
-            JsObject.jsify(call.arguments['customAttributes']),
-            JsObject.jsify(call.arguments['customFlags']),
+          mParticle.callMethodVarArgs<JSAny?>('logEvent'.toJS, <JSAny?>[
+            _jsify(call.arguments['eventName']),
+            _jsify(call.arguments['eventType']),
+            _jsify(call.arguments['customAttributes']),
+            _jsify(call.arguments['customFlags']),
           ]);
         }
 
         break;
       case 'logScreenEvent':
-        mParticle.callMethod('logPageView', [
-          call.arguments['eventName'],
-          JsObject.jsify(call.arguments['customAttributes']),
-          JsObject.jsify(call.arguments['customFlags']),
+        mParticle.callMethodVarArgs<JSAny?>('logPageView'.toJS, <JSAny?>[
+          _jsify(call.arguments['eventName']),
+          _jsify(call.arguments['customAttributes']),
+          _jsify(call.arguments['customFlags']),
         ]);
         break;
       case 'setOptOut':
-        mParticle.callMethod('setOptOut', [call.arguments['optOutBoolean']]);
+        mParticle.callMethodVarArgs<JSAny?>('setOptOut'.toJS, <JSAny?>[
+          _jsify(call.arguments['optOutBoolean']),
+        ]);
         break;
       //  upload is only required for batching, if a workspace is not set up for batching, it will send events as they come int
       //  to test this, either use a workspace on v3, or override your v3 flag settings as follows:
       //  window.mParticle.config.flags = {"eventsV3":"100","eventBatchingIntervalMillis":"50000"};
       //  simply set eventBatchingIntervalMillis to some arbitrarily large number to ensure you can queue enough events before calling upload
       case 'upload':
-        mParticle.callMethod('upload');
+        mParticle.callMethod<JSAny?>('upload'.toJS);
         break;
 
       // user methods
       case 'getMPID':
-        return mpIdentity.callMethod('getCurrentUser').callMethod('getMPID');
+        final JSObject currentUser =
+            mpIdentity.callMethod<JSObject>('getCurrentUser'.toJS);
+        return webIdentityHelpers
+            .jsAnyToString(currentUser.callMethod<JSAny?>('getMPID'.toJS));
 
       case 'getUserAttributes':
-        var jsAttributes = mpIdentity.callMethod('getUser',
-            [call.arguments["mpid"]]).callMethod('getAllUserAttributes');
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(call.arguments['mpid'])]);
+        final JSAny? jsAttributes =
+            user.callMethod<JSAny?>('getAllUserAttributes'.toJS);
 
-        return context['JSON'].callMethod('stringify', [jsAttributes]);
+        return webIdentityHelpers.stringifyJsValue(jsAttributes);
 
       case 'getUserIdentities':
         // Calling getUserIdentities in the JS SDK returns an object in the shape of:
         // { userIdentities: { customerid: 'customerid1', email: 'email@email.com' } }
         // We must convert this into a dart map with the shape of { 1: 'customerid1', 7: 'email@email.com' }
         // And then return this as a string to the dart layer.
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(call.arguments['mpid'])]);
+        final JSObject jsIdentities =
+            user.callMethod<JSObject>('getUserIdentities'.toJS);
 
-        JsObject jsIdentities = mpIdentity.callMethod('getUser',
-            [call.arguments["mpid"]]).callMethod('getUserIdentities');
+        // Stringify the JS object via web JSON.stringify before decoding in Dart.
+        final String userIdentitiesString = webIdentityHelpers.stringifyJsValue(
+                jsIdentities.getProperty<JSAny?>('userIdentities'.toJS)) ??
+            '{}';
 
-        // A JsObject needs to be stringified using a web's JSON.stringify, and not jsonEncode
-        // which only stringifies dart objects.
-        String userIdentitiesString = context['JSON']
-            .callMethod('stringify', [jsIdentities['userIdentities']]);
-
-        // Decode the JSON to a dart map. In the example shape above, the keys are 'customerid' and 'email'
-        var userIdentitiesMapKeyedByIdentityName =
-            jsonDecode(userIdentitiesString);
-
-        // Convert each key of Identity name string to its equivalent stringified Integer
-        // In the example shape above, 'customerid' maps to '1', 'email' maps to 7.
-        var userIdentitiesMapKeyedByStringifiedNumber = {};
-        userIdentitiesMapKeyedByIdentityName.forEach((key, value) {
-          userIdentitiesMapKeyedByStringifiedNumber[webIdentityHelpers
-              .convertIdentityNameToStringifiedNumber(key)] = value;
-        });
-
-        // Return a stringified version of the new dart map
-        return jsonEncode(userIdentitiesMapKeyedByStringifiedNumber);
+        return webIdentityHelpers
+            .convertUserIdentitiesJsonToStringifiedNumberJson(
+                userIdentitiesString);
 
       case 'setUserAttribute':
-        mpIdentity.callMethod('getUser', [call.arguments["mpid"]]).callMethod(
-            'setUserAttribute',
-            [call.arguments["attributeKey"], call.arguments["attributeValue"]]);
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(call.arguments['mpid'])]);
+        user.callMethodVarArgs<JSAny?>('setUserAttribute'.toJS, <JSAny?>[
+          _jsify(call.arguments['attributeKey']),
+          _jsify(call.arguments['attributeValue']),
+        ]);
         break;
       case 'removeUserAttribute':
-        mpIdentity.callMethod('getUser', [call.arguments["mpid"]]).callMethod(
-            'removeUserAttribute', [call.arguments["attributeKey"]]);
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(call.arguments['mpid'])]);
+        user.callMethodVarArgs<JSAny?>('removeUserAttribute'.toJS, <JSAny?>[
+          _jsify(call.arguments['attributeKey']),
+        ]);
         break;
       case 'setUserAttributeArray':
-        mpIdentity.callMethod('getUser', [call.arguments["mpid"]]).callMethod(
-            'setUserAttributeList', [
-          call.arguments["attributeKey"],
-          JsObject.jsify(call.arguments["attributeValue"])
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(call.arguments['mpid'])]);
+        user.callMethodVarArgs<JSAny?>('setUserAttributeList'.toJS, <JSAny?>[
+          _jsify(call.arguments['attributeKey']),
+          _jsify(call.arguments['attributeValue']),
         ]);
         break;
       case 'setUserTag':
-        mpIdentity.callMethod('getUser', [call.arguments["mpid"]]).callMethod(
-            'setUserTag', [call.arguments["attributeKey"]]);
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(call.arguments['mpid'])]);
+        user.callMethodVarArgs<JSAny?>('setUserTag'.toJS, <JSAny?>[
+          _jsify(call.arguments['attributeKey']),
+        ]);
         break;
       // identity methods:
       case 'identify':
@@ -262,20 +268,21 @@ class MparticleFlutterSdkWeb {
         var result = await sendIdentityCall('modify', identityRequest);
         return result;
       case 'aliasUsers':
-        var jsAliasRequest = call.arguments["aliasRequest"];
+        var jsAliasRequest = call.arguments['aliasRequest'];
         // If both startTime and endTime exist, then we have a valid aliasRequest
         // and we call aliasUsers
         if (jsAliasRequest['startTime'] != null &&
             jsAliasRequest['endTime'] != null) {
-          mpIdentity.callMethod('aliasUsers', [JsObject.jsify(jsAliasRequest)]);
+          mpIdentity.callMethodVarArgs<JSAny?>(
+              'aliasUsers'.toJS, <JSAny?>[_jsify(jsAliasRequest)]);
         } else if (jsAliasRequest['startTime'] == null &&
             jsAliasRequest['endTime'] == null) {
           var createdAliasRequest = webIdentityHelpers.createAliasRequest(
               jsAliasRequest, mParticle, mpIdentity);
           // If neither startTime nor endTime exist, we must generate them using
           // the JS SDK
-          mpIdentity
-              .callMethod('aliasUsers', [JsObject.jsify(createdAliasRequest)]);
+          mpIdentity.callMethodVarArgs<JSAny?>(
+              'aliasUsers'.toJS, <JSAny?>[_jsify(createdAliasRequest)]);
         } else {
           print(
               'You included only a startTime or an endTime, but not both. Please include BOTH a startTime and an endTime, or let mParticle calculate both for you');
@@ -311,7 +318,8 @@ class MparticleFlutterSdkWeb {
 
         String? currency = commerceEvent['currency'];
         if (currency != null) {
-          mpCommerce.callMethod('setCurrencyCode', [currency]);
+          mpCommerce.callMethodVarArgs<JSAny?>(
+              'setCurrencyCode'.toJS, <JSAny?>[currency.toJS]);
         }
 
         var eventOptions = {};
@@ -321,12 +329,12 @@ class MparticleFlutterSdkWeb {
         }
 
         List? rawProducts = commerceEvent['products'];
-        List? products = [];
-        if (rawProducts != null && rawProducts.length > 0) {
-          rawProducts.forEach((rawProduct) {
-            var product = createJSProduct(mpCommerce, rawProduct);
+        final List<JSAny?> products = <JSAny?>[];
+        if (rawProducts != null && rawProducts.isNotEmpty) {
+          for (final rawProduct in rawProducts) {
+            final JSAny? product = createJSProduct(mpCommerce, rawProduct);
             products.add(product);
-          });
+          }
         }
 
         int? productActionType = commerceEvent['jsProductActionType'];
@@ -334,71 +342,78 @@ class MparticleFlutterSdkWeb {
 
         // log product action
         if (productActionType != null) {
-          mpCommerce.callMethod('logProductAction', [
-            productActionType,
-            JsObject.jsify(products),
-            JsObject.jsify(customAttributes),
-            JsObject.jsify(customFlags),
-            JsObject.jsify(transactionAttributes),
-            JsObject.jsify(eventOptions)
+          mpCommerce
+              .callMethodVarArgs<JSAny?>('logProductAction'.toJS, <JSAny?>[
+            productActionType.toJS,
+            products.toJS,
+            _jsify(customAttributes),
+            _jsify(customFlags),
+            _jsify(transactionAttributes),
+            _jsify(eventOptions),
           ]);
           return true;
           // log promotion
         } else if (promotionActionType != null) {
-          List? rawPromotions = commerceEvent["promotions"];
-          List? promotions = [];
+          List? rawPromotions = commerceEvent['promotions'];
+          final List<JSAny?> promotions = <JSAny?>[];
 
-          if (rawPromotions != null && rawPromotions.length > 0) {
-            rawPromotions.forEach((rawPromotion) {
-              var promotion = mpCommerce.callMethod('createPromotion', [
-                rawPromotion['promotionId'],
-                rawPromotion['creative'],
-                rawPromotion['name'],
-                rawPromotion['position'],
-              ]);
+          if (rawPromotions != null && rawPromotions.isNotEmpty) {
+            for (final rawPromotion in rawPromotions) {
+              final JSAny? promotion = mpCommerce.callMethodVarArgs<JSAny?>(
+                'createPromotion'.toJS,
+                <JSAny?>[
+                  _jsify(rawPromotion['promotionId']),
+                  _jsify(rawPromotion['creative']),
+                  _jsify(rawPromotion['name']),
+                  _jsify(rawPromotion['position']),
+                ],
+              );
               promotions.add(promotion);
-            });
+            }
           }
 
-          mpCommerce.callMethod('logPromotion', [
-            promotionActionType,
-            JsObject.jsify(promotions),
-            JsObject.jsify(customAttributes),
-            JsObject.jsify(customFlags),
-            JsObject.jsify(eventOptions)
+          mpCommerce.callMethodVarArgs<JSAny?>('logPromotion'.toJS, <JSAny?>[
+            promotionActionType.toJS,
+            promotions.toJS,
+            _jsify(customAttributes),
+            _jsify(customFlags),
+            _jsify(eventOptions),
           ]);
           return true;
           // log impression
         } else {
-          List? rawImpressions = commerceEvent["impressions"];
-          List? impressions = [];
+          List? rawImpressions = commerceEvent['impressions'];
+          final List<JSAny?> impressions = <JSAny?>[];
 
-          if (rawImpressions != null && rawImpressions.length > 0) {
-            rawImpressions.forEach((rawImpression) {
-              List impressionProducts = [];
+          if (rawImpressions != null && rawImpressions.isNotEmpty) {
+            for (final rawImpression in rawImpressions) {
+              final List<JSAny?> impressionProducts = <JSAny?>[];
               var rawImpressionProducts = rawImpression['products'];
 
               if (rawImpressionProducts != null &&
                   rawImpressionProducts.length > 0) {
-                rawImpressionProducts.forEach((rawImpressionProduct) {
-                  var product =
+                for (final rawImpressionProduct in rawImpressionProducts) {
+                  final JSAny? product =
                       createJSProduct(mpCommerce, rawImpressionProduct);
                   impressionProducts.add(product);
-                });
+                }
               }
-              var impression = mpCommerce.callMethod('createImpression', [
-                rawImpression['impressionListName'],
-                JsObject.jsify(impressionProducts)
-              ]);
+              final JSAny? impression = mpCommerce.callMethodVarArgs<JSAny?>(
+                'createImpression'.toJS,
+                <JSAny?>[
+                  _jsify(rawImpression['impressionListName']),
+                  impressionProducts.toJS,
+                ],
+              );
               impressions.add(impression);
-            });
+            }
           }
 
-          mpCommerce.callMethod('logImpression', [
-            JsObject.jsify(impressions),
-            JsObject.jsify(customAttributes),
-            JsObject.jsify(customFlags),
-            JsObject.jsify(eventOptions)
+          mpCommerce.callMethodVarArgs<JSAny?>('logImpression'.toJS, <JSAny?>[
+            impressions.toJS,
+            _jsify(customAttributes),
+            _jsify(customFlags),
+            _jsify(eventOptions),
           ]);
         }
 
@@ -408,24 +423,31 @@ class MparticleFlutterSdkWeb {
         var gdprConsentStateString = '{}';
         var arguments = call.arguments;
         var mpid = arguments['mpid'];
-        var user = mpIdentity.callMethod('getUser', [mpid]);
-        var consentState = user.callMethod('getConsentState');
-        if (consentState != null) {
-          var gdprConsentState = consentState.callMethod('getGDPRConsentState');
-          if (gdprConsentState != null) {
-            gdprConsentStateString =
-                context['JSON'].callMethod('stringify', [gdprConsentState]);
-
-            var gdprConsentStateMap = jsonDecode(gdprConsentStateString);
-            gdprConsentStateMap.forEach((purpose, value) {
-              gdprConsentStateMap[purpose] = {};
-              gdprConsentStateMap[purpose]['consented'] = value['Consented'];
-              gdprConsentStateMap[purpose]['document'] = value['Document'];
-              gdprConsentStateMap[purpose]['location'] = value['Location'];
-              gdprConsentStateMap[purpose]['hardwareId'] = value['HardwareId'];
-              gdprConsentStateMap[purpose]['timestamp'] = value['Timestamp'];
-            });
-            gdprConsentStateString = jsonEncode(gdprConsentStateMap);
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(mpid)]);
+        final JSAny? rawConsentState =
+            user.callMethod<JSAny?>('getConsentState'.toJS);
+        if (rawConsentState != null && !rawConsentState.isUndefinedOrNull) {
+          final JSAny? gdprConsentState = (rawConsentState as JSObject)
+              .callMethod<JSAny?>('getGDPRConsentState'.toJS);
+          if (gdprConsentState != null && !gdprConsentState.isUndefinedOrNull) {
+            final String? serialized =
+                webIdentityHelpers.stringifyJsValue(gdprConsentState);
+            if (serialized != null) {
+              final Map<String, dynamic> decoded =
+                  Map<String, dynamic>.from(jsonDecode(serialized));
+              final Map<String, dynamic> normalized = {};
+              decoded.forEach((purpose, value) {
+                normalized[purpose] = {
+                  'consented': value['Consented'],
+                  'document': value['Document'],
+                  'location': value['Location'],
+                  'hardwareId': value['HardwareId'],
+                  'timestamp': value['Timestamp'],
+                };
+              });
+              gdprConsentStateString = jsonEncode(normalized);
+            }
           }
         }
 
@@ -440,26 +462,44 @@ class MparticleFlutterSdkWeb {
         var hardwareId = arguments['hardwareId'];
         var purpose = arguments['purpose'];
         var mpid = arguments['mpid'];
-        var gdprConsent = mpConsent.callMethod('createGDPRConsent',
-            [consented, timestamp, document, location, hardwareId]);
-        var user = mpIdentity.callMethod('getUser', [mpid]);
-        var consentState = user.callMethod('getConsentState');
-        if (consentState == null) {
-          consentState = mpConsent.callMethod('createConsentState');
-        }
-        consentState.callMethod('addGDPRConsentState', [purpose, gdprConsent]);
-        user.callMethod('setConsentState', [consentState]);
+        final JSAny? gdprConsent = mpConsent.callMethodVarArgs<JSAny?>(
+          'createGDPRConsent'.toJS,
+          <JSAny?>[
+            _jsify(consented),
+            _jsify(timestamp),
+            _jsify(document),
+            _jsify(location),
+            _jsify(hardwareId),
+          ],
+        );
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(mpid)]);
+        final JSAny? rawConsentState =
+            user.callMethod<JSAny?>('getConsentState'.toJS);
+        final JSObject consentState =
+            (rawConsentState != null && !rawConsentState.isUndefinedOrNull)
+                ? rawConsentState as JSObject
+                : mpConsent.callMethod<JSObject>('createConsentState'.toJS);
+        consentState.callMethodVarArgs<JSAny?>(
+            'addGDPRConsentState'.toJS, <JSAny?>[_jsify(purpose), gdprConsent]);
+        user.callMethodVarArgs<JSAny?>(
+            'setConsentState'.toJS, <JSAny?>[consentState]);
         break;
 
       case 'removeGDPRConsentState':
         var arguments = call.arguments;
         var purpose = arguments['purpose'];
         var mpid = arguments['mpid'];
-        var user = mpIdentity.callMethod('getUser', [mpid]);
-        var consentState = user.callMethod('getConsentState');
-        if (consentState != null) {
-          consentState.callMethod('removeGDPRConsentState', [purpose]);
-          user.callMethod('setConsentState', [consentState]);
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(mpid)]);
+        final JSAny? rawConsentState =
+            user.callMethod<JSAny?>('getConsentState'.toJS);
+        if (rawConsentState != null && !rawConsentState.isUndefinedOrNull) {
+          final JSObject consentState = rawConsentState as JSObject;
+          consentState.callMethodVarArgs<JSAny?>(
+              'removeGDPRConsentState'.toJS, <JSAny?>[_jsify(purpose)]);
+          user.callMethodVarArgs<JSAny?>(
+              'setConsentState'.toJS, <JSAny?>[consentState]);
         }
         break;
 
@@ -467,27 +507,27 @@ class MparticleFlutterSdkWeb {
         var ccpaConsentStateString = '{}';
         var arguments = call.arguments;
         var mpid = arguments['mpid'];
-        var user = mpIdentity.callMethod('getUser', [mpid]);
-        var consentState = user.callMethod('getConsentState');
-        if (consentState != null) {
-          var ccpaConsentState = consentState.callMethod('getCCPAConsentState');
-          if (ccpaConsentState != null) {
-            ccpaConsentStateString =
-                context['JSON'].callMethod('stringify', [ccpaConsentState]);
-            var ccpaConsentStateMap = jsonDecode(ccpaConsentStateString);
-
-            var ccpaConsentStateForDart = {};
-            ccpaConsentStateForDart['consented'] =
-                ccpaConsentStateMap['Consented'];
-            ccpaConsentStateForDart['document'] =
-                ccpaConsentStateMap['Document'];
-            ccpaConsentStateForDart['location'] =
-                ccpaConsentStateMap['Location'];
-            ccpaConsentStateForDart['hardwareId'] =
-                ccpaConsentStateMap['HardwareId'];
-            ccpaConsentStateForDart['timestamp'] =
-                ccpaConsentStateMap['Timestamp'];
-            ccpaConsentStateString = jsonEncode(ccpaConsentStateForDart);
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(mpid)]);
+        final JSAny? rawConsentState =
+            user.callMethod<JSAny?>('getConsentState'.toJS);
+        if (rawConsentState != null && !rawConsentState.isUndefinedOrNull) {
+          final JSAny? ccpaConsentState = (rawConsentState as JSObject)
+              .callMethod<JSAny?>('getCCPAConsentState'.toJS);
+          if (ccpaConsentState != null && !ccpaConsentState.isUndefinedOrNull) {
+            final String? serialized =
+                webIdentityHelpers.stringifyJsValue(ccpaConsentState);
+            if (serialized != null) {
+              var ccpaConsentStateMap = jsonDecode(serialized);
+              var ccpaConsentStateForDart = {
+                'consented': ccpaConsentStateMap['Consented'],
+                'document': ccpaConsentStateMap['Document'],
+                'location': ccpaConsentStateMap['Location'],
+                'hardwareId': ccpaConsentStateMap['HardwareId'],
+                'timestamp': ccpaConsentStateMap['Timestamp'],
+              };
+              ccpaConsentStateString = jsonEncode(ccpaConsentStateForDart);
+            }
           }
         }
 
@@ -502,39 +542,59 @@ class MparticleFlutterSdkWeb {
         var hardwareId = arguments['hardwareId'];
         var mpid = arguments['mpid'];
 
-        var ccpaConsent = mpConsent.callMethod('createCCPAConsent',
-            [consented, timestamp, document, location, hardwareId]);
+        final JSAny? ccpaConsent = mpConsent.callMethodVarArgs<JSAny?>(
+          'createCCPAConsent'.toJS,
+          <JSAny?>[
+            _jsify(consented),
+            _jsify(timestamp),
+            _jsify(document),
+            _jsify(location),
+            _jsify(hardwareId),
+          ],
+        );
 
-        var user = mpIdentity.callMethod('getUser', [mpid]);
-        var consentState = user.callMethod('getConsentState');
-        if (consentState == null) {
-          consentState = mpConsent.callMethod('createConsentState');
-        }
-        consentState.callMethod('setCCPAConsentState', [ccpaConsent]);
-        user.callMethod('setConsentState', [consentState]);
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(mpid)]);
+        final JSAny? rawConsentState =
+            user.callMethod<JSAny?>('getConsentState'.toJS);
+        final JSObject consentState =
+            (rawConsentState != null && !rawConsentState.isUndefinedOrNull)
+                ? rawConsentState as JSObject
+                : mpConsent.callMethod<JSObject>('createConsentState'.toJS);
+        consentState.callMethodVarArgs<JSAny?>(
+            'setCCPAConsentState'.toJS, <JSAny?>[ccpaConsent]);
+        user.callMethodVarArgs<JSAny?>(
+            'setConsentState'.toJS, <JSAny?>[consentState]);
         break;
 
       case 'removeCCPAConsentState':
         var arguments = call.arguments;
         var mpid = arguments['mpid'];
-        var user = mpIdentity.callMethod('getUser', [mpid]);
-        var consentState = user.callMethod('getConsentState');
-        if (consentState != null) {
-          consentState.callMethod('removeCCPAConsentState');
-          user.callMethod('setConsentState', [consentState]);
+        final JSObject user = mpIdentity.callMethodVarArgs<JSObject>(
+            'getUser'.toJS, <JSAny?>[_jsify(mpid)]);
+        final JSAny? rawConsentState =
+            user.callMethod<JSAny?>('getConsentState'.toJS);
+        if (rawConsentState != null && !rawConsentState.isUndefinedOrNull) {
+          final JSObject consentState = rawConsentState as JSObject;
+          consentState.callMethod<JSAny?>('removeCCPAConsentState'.toJS);
+          user.callMethodVarArgs<JSAny?>(
+              'setConsentState'.toJS, <JSAny?>[consentState]);
         }
         break;
       case 'roktSelectPlacements':
-        final mpRokt = JsObject.fromBrowserObject(context['mParticle']['Rokt']);
+        final JSObject mpRokt = mParticle.getProperty<JSObject>('Rokt'.toJS);
         final placementId = call.arguments['placementId'];
         final attributes = call.arguments['attributes'] ?? {};
-        
-        mpRokt.callMethod('selectPlacements', [
-          JsObject.jsify({
-            'identifier': placementId,
-            'attributes': attributes
-          })
-        ]);
+
+        mpRokt.callMethodVarArgs<JSAny?>(
+          'selectPlacements'.toJS,
+          <JSAny?>[
+            _jsify({
+              'identifier': placementId,
+              'attributes': attributes,
+            }),
+          ],
+        );
         break;
       default:
         throw PlatformException(
@@ -546,26 +606,17 @@ class MparticleFlutterSdkWeb {
   }
 }
 
-createJSProduct(mpCommerce, rawProduct) {
-  JsObject? getAttributes(attributes) {
-    if (attributes != null) {
-      return JsObject.jsify(attributes);
-    } else {
-      return null;
-    }
-  }
-
-  var product = mpCommerce.callMethod('createProduct', [
-    rawProduct['name'],
-    rawProduct['sku'],
-    rawProduct['price'],
-    rawProduct['quantity'],
-    rawProduct['variant'],
-    rawProduct['category'],
-    rawProduct['brand'],
-    rawProduct['position'],
-    rawProduct['couponCode'],
-    getAttributes(rawProduct['attributes'])
+JSAny? createJSProduct(JSObject mpCommerce, dynamic rawProduct) {
+  return mpCommerce.callMethodVarArgs<JSAny?>('createProduct'.toJS, <JSAny?>[
+    _jsify(rawProduct['name']),
+    _jsify(rawProduct['sku']),
+    _jsify(rawProduct['price']),
+    _jsify(rawProduct['quantity']),
+    _jsify(rawProduct['variant']),
+    _jsify(rawProduct['category']),
+    _jsify(rawProduct['brand']),
+    _jsify(rawProduct['position']),
+    _jsify(rawProduct['couponCode']),
+    _jsify(rawProduct['attributes']),
   ]);
-  return product;
 }

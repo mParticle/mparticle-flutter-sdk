@@ -6,6 +6,10 @@ This document describes upgrade steps for breaking changes in the mParticle Flut
 
 For changes in the underlying native iOS SDK (database migration, deprecated `UIApplicationDelegate` methods, removed `AppDelegateProxy`, regional routing / ATS, Rokt event class renames at the Swift/Objective-C level, etc.), refer to the [mParticle Apple SDK 9 migration guide](https://github.com/mParticle/mparticle-apple-sdk/blob/main/MIGRATING.md#migrating-from-versions--900).
 
+## Migrating to 2.4.0: minimum Dart 3.3 and Flutter 3.19
+
+Starting in 2.4.0, to support Flutter web WebAssembly compilation with `dart:js_interop`, the plugin requires Dart `>=3.3.0 <4.0.0` and Flutter `>=3.19.0`. This package-wide constraint applies to every consumer of `mparticle_flutter_sdk`, including Android-only and iOS-only apps. Upgrade your project toolchain to Dart 3.3 and Flutter 3.19 or newer before updating to 2.4.0.
+
 ## iOS: moving from CocoaPods to Swift Package Manager
 
 CocoaPods trunk becomes read-only on 2 December 2026, and Flutter uses Swift Package Manager by default from 3.44. The plugin supports both. With Swift Package Manager on, the plugin brings in the mParticle Apple SDK as a Swift package, so any mParticle or Rokt pod left in `ios/Podfile` links a second copy of the SDK. That app builds, but kits register with the wrong copy.
