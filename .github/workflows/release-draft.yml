@@ -59,9 +59,7 @@ jobs:
       - name: Update release versions
         env:
           NEW_VERSION: ${{ steps.bump-version.outputs.new_version }}
-        run: |
-          printf '%s\n' "$NEW_VERSION" > VERSION
-          sed -i "s/^version: .*/version: ${NEW_VERSION}/" pubspec.yaml
+        run: scripts/bump-version.sh "$NEW_VERSION"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -102,6 +100,7 @@ jobs:
           add-paths: |
             VERSION
             pubspec.yaml
+            ios/mparticle_flutter_sdk/Sources/mparticle_flutter_sdk/MparticleFlutterSdkPlugin.swift
             CHANGELOG.md
           commit-message: "chore: Prepare release ${{ steps.bump-version.outputs.new_version }}"
           branch: release/${{ steps.bump-version.outputs.new_version }}
@@ -109,7 +108,7 @@ jobs:
           base: main
           body: |
             Preparing for release ${{ steps.bump-version.outputs.new_version }}
-            - Updated pubspec.yaml to new version
+            - Updated pubspec.yaml and the iOS plugin's wrapper SDK version
             - Updated CHANGELOG.md
             - Updated VERSION file
             - Ran a dry-run publish

@@ -3,9 +3,9 @@
 #
 #   scripts/bump-version.sh <version> [patch|minor|major]
 #
-# The release tooling runs it, then updates CHANGELOG.md and opens the release pull request. It makes the same edits as
-# the version steps of .github/workflows/release-draft.yml. The bump type is accepted for a common interface and not
-# needed here. Works with GNU and BSD sed.
+# Both release paths run it: the monorepo release tooling and .github/workflows/release-draft.yml. Each then updates
+# CHANGELOG.md and opens the release pull request. The bump type is accepted for a common interface and not needed
+# here. Works with GNU and BSD sed.
 set -eu
 
 usage() {
@@ -36,6 +36,16 @@ fi
 mv "${tmp}" pubspec.yaml
 # The package's version is the top-level "version:" key; `flutter pub publish` reads it.
 grep -q "^version: ${VERSION}\$" pubspec.yaml || fail "could not set the version in pubspec.yaml"
+
+PLUGIN=ios/mparticle_flutter_sdk/Sources/mparticle_flutter_sdk/MparticleFlutterSdkPlugin.swift
+tmp="${PLUGIN}.bump.$$"
+if ! sed -e "s/^\([[:space:]]*static let wrapperSdkVersion = \)\"[^\"]*\"\$/\1\"${VERSION}\"/" "${PLUGIN}" >"${tmp}"; then
+	rm -f "${tmp}"
+	exit 1
+fi
+mv "${tmp}" "${PLUGIN}"
+grep -q "^[[:space:]]*static let wrapperSdkVersion = \"${VERSION}\"\$" "${PLUGIN}" ||
+	fail "could not set wrapperSdkVersion in ${PLUGIN}"
 
 # VERSION last: it is the file that starts a release (Release – Tag runs when it changes), so it changes only once
 # everything else has.
