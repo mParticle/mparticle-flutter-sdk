@@ -896,8 +896,7 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
 
   private fun setSdkVersion() {
     MParticle.getInstance()?.let { instance ->
-      // Version string deliberately left blank
-      instance.setWrapperSdk(WrapperSdk.WrapperFlutter, "")
+      instance.setWrapperSdk(WrapperSdk.WrapperFlutter, BuildConfig.WRAPPER_SDK_VERSION)
     }
   }
 }

@@ -24,8 +24,20 @@ rootProject.allprojects {
 apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
 
+def readPubspecVersion() {
+    def pubspec = file("../pubspec.yaml")
+    def match = pubspec.exists() ? (pubspec.text =~ /(?m)^version:\s*["']?([0-9A-Za-z.+-]+)["']?\s*(#.*)?$/) : null
+    if (match != null && match.find()) return match.group(1)
+    logger.warn("mparticle_flutter_sdk: no version found in pubspec.yaml; the wrapper SDK version will be empty")
+    return ""
+}
+
 android {
     namespace "com.mparticle.mparticle_flutter_sdk"
+
+    buildFeatures {
+        buildConfig true
+    }
 
     sourceSets {
         main.java.srcDirs += 'src/main/kotlin'
@@ -43,6 +55,7 @@ android {
     defaultConfig {
         minSdkVersion 23
         compileSdkVersion 34
+        buildConfigField "String", "WRAPPER_SDK_VERSION", "\"${readPubspecVersion()}\""
     }
 }
 
