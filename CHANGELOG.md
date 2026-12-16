@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Report this SDK's version to mParticle on Android instead of an empty string, so kits receive it
 
+## [2.3.3] - 2026-12-16
+
+### Fixed
+
+- Require mParticle Apple SDK 9.9.0 and Android SDK 6.2.0
+
 ## [2.3.2] - 2026-12-16
 
 ### Fixed
@@ -180,7 +186,8 @@ See [MIGRATING.md](./MIGRATING.md) for the full 1.x → 2.0 upgrade guide.
   - Identity API (identify, login, logout, and alias)
   - Github Actions - semantic PR title check; plugin building
 
-[unreleased]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.2...HEAD
+[unreleased]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.3...HEAD
+[2.3.3]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.2...v2.3.3
 [2.3.2]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.1...v2.3.2
 [2.3.1]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/mParticle/mparticle-flutter-sdk/compare/v2.2.1...v2.3.0
