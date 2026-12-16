@@ -6,7 +6,7 @@ import RoktContracts
 public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
 
   // The published package version; scripts/bump-version.sh writes it at release.
-  static let wrapperSdkVersion = "2.3.1"
+  static let wrapperSdkVersion = "2.3.2"
   fileprivate static let VIEW_CALL_DELEGATE = "rokt_sdk.rokt.com/rokt_layout"
   private static let ROKT_METHODS: Set<String> = ["roktSubscribeToEvents", "roktSelectPlacements", "roktSelectShoppableAds", "roktPurchaseFinalized"]
   let roktLayoutFactory: RoktLayoutFactory
