@@ -44,11 +44,11 @@ To install mParticle on an Android platform:
 
 ```groovy
 dependencies {
-    implementation 'com.mparticle:android-core:6.1.9'
+    implementation 'com.mparticle:android-core:6.2.0'
 
     // Required if you use Rokt APIs or RoktLayout from Flutter.
     // RoktEmbeddedView and related types live in android-rokt-kit, not android-core.
-    implementation 'com.mparticle:android-rokt-kit:6.1.9'
+    implementation 'com.mparticle:android-rokt-kit:6.2.0'
 
     // Required for gathering Android Advertising ID (see below)
     implementation 'com.google.android.gms:play-services-ads-identifier:16.0.0'
@@ -141,7 +141,7 @@ To install mParticle on an iOS platform:
 
 [1]: https://app.mparticle.com/apps
 
-2. Install the native SDKs. The plugin brings in the mParticle Apple SDK (9.3.1 or later). Add the kits your app uses, such as the Rokt kit for Rokt APIs and `RoktLayout`, with the dependency manager Flutter uses for your app.
+2. Install the native SDKs. The plugin brings in the mParticle Apple SDK: 9.9.0 or later with Swift Package Manager, 9.7.6 or later with CocoaPods. Add the kits your app uses, such as the Rokt kit for Rokt APIs and `RoktLayout`, with the dependency manager Flutter uses for your app.
 
 #### Swift Package Manager
 
@@ -154,7 +154,7 @@ Add each kit to the Runner target in Xcode: open `ios/Runner.xcworkspace`, choos
 | Rokt (required for Rokt APIs and `RoktLayout`) | `https://github.com/mparticle-integrations/mp-apple-integration-rokt` | `mParticle-Rokt` |
 | Rokt payment extension (shoppable ads payments) | `https://github.com/ROKT/rokt-payment-extension-ios` | `RoktPaymentExtension` |
 
-Use a 9.x kit version. Other kits are listed in the [mParticle Apple SDK README](https://github.com/mParticle/mparticle-apple-sdk#currently-supported-kits); use the Swift package of their 9.x version. If you use `RoktSDKPlus`, it already includes the Rokt kit and the payment extension, so don't add those separately. Commit the Xcode project change and `ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
+Use kit version 9.9.0 or a later 9.x. Other kits are listed in the [mParticle Apple SDK README](https://github.com/mParticle/mparticle-apple-sdk#currently-supported-kits); use the Swift package of their 9.x version. If you use `RoktSDKPlus`, it already includes the Rokt kit and the payment extension, so don't add those separately. Commit the Xcode project change and `ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
 
 > **Warning:** Get each mParticle and Rokt SDK from only one dependency manager. If a pod and a Swift package both bring in the SDK, the app still builds, but it contains two copies and kits register with the wrong one. The plugin logs `[mParticle] The mParticle SDK is loaded more than once` at launch when this happens. See [Moving iOS from CocoaPods to Swift Package Manager](MIGRATING.md#ios-moving-from-cocoapods-to-swift-package-manager).
 
@@ -162,7 +162,7 @@ Flutter versions before 3.41 can't build the plugin with Swift Package Manager. 
 
 #### CocoaPods (deprecated)
 
-CocoaPods trunk becomes read-only on 2 December 2026, so no new mParticle or Rokt pod versions can be published after that date. If Swift Package Manager is turned off for your app, add the kits to `ios/Podfile`. A Podfile can have only one `post_install` block, so replace the one Flutter generated with this one:
+CocoaPods trunk became read-only on 2 December 2026, so CocoaPods has the mParticle Apple SDK up to 9.7.6. Later versions, including the latest security fixes, are only available with Swift Package Manager. If Swift Package Manager is turned off for your app, add the kits to `ios/Podfile`. A Podfile can have only one `post_install` block, so replace the one Flutter generated with this one:
 
 ```ruby
 platform :ios, '15.0'
@@ -171,7 +171,7 @@ target 'Runner' do
   use_frameworks!
 
   # Required for Rokt APIs and RoktLayout.
-  pod 'mParticle-Rokt'
+  pod 'mParticle-Rokt', '>= 9.7.6', '< 10.0'
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
 end

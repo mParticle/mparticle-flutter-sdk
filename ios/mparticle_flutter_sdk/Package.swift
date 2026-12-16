@@ -16,11 +16,11 @@ let package = Package(
         // mparticle_flutter_sdk.podspec reads this version: keep the URL and the upToNextMajor(from:) form.
         .package(
             url: "https://github.com/mParticle/mparticle-apple-sdk",
-            .upToNextMajor(from: "9.3.1")
+            .upToNextMajor(from: "9.9.0")
         ),
         .package(
             url: "https://github.com/ROKT/rokt-contracts-apple.git",
-            .upToNextMajor(from: "2.0.0")
+            .upToNextMajor(from: "2.1.0")
         ),
     ],
     targets: [

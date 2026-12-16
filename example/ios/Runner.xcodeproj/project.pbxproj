@@ -516,7 +516,7 @@
 			repositoryURL = "https://github.com/mparticle-integrations/mp-apple-integration-rokt";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 9.7.4;
+				minimumVersion = 9.9.0;
 			};
 		};
 		E7D7B2DA8C5F5BC9848A18E9 /* XCRemoteSwiftPackageReference "rokt-payment-extension-ios" */ = {
@@ -524,7 +524,7 @@
 			repositoryURL = "https://github.com/ROKT/rokt-payment-extension-ios";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 5.5.5;
+				minimumVersion = 5.7.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
