@@ -77,14 +77,17 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
             result(MParticle.sharedInstance().isKitActive(kitId))
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "logError":
         if let callArguments = call.arguments as? [String: Any],
            let eventName = callArguments["eventName"] as? String {
             let customAttributes = callArguments["customAttributes"] as? [String: Any]
             MParticle.sharedInstance().logError(eventName, eventInfo: customAttributes)
+            result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "logEvent":
         if let callArguments = call.arguments as? [String: Any],
@@ -103,16 +106,20 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
                 event.shouldUploadEvent = shouldUploadEvent
             }
             MParticle.sharedInstance().logEvent(event)
+            result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "logPushRegistration":
         if let callArguments = call.arguments as? [String: Any],
             let iosToken = callArguments["pushToken"] as? String,
             let iosTokenData = iosToken.data(using: .utf8) {
              MParticle.sharedInstance().pushNotificationToken = iosTokenData
+             result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "logScreenEvent":
         if let callArguments = call.arguments as? [String: Any],
@@ -128,8 +135,10 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
             }
 
             MParticle.sharedInstance().logScreenEvent(event)
+            result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "setATTStatus":
         if let callArguments = call.arguments as? [String: Any],
@@ -137,18 +146,23 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
            let attStatus = MPATTAuthorizationStatus(rawValue:UInt(truncating: rawATTStatus)) {
             let timestamp = callArguments["timestampInMillis"] as? NSNumber
             MParticle.sharedInstance().setATTStatus(attStatus, withATTStatusTimestampMillis: timestamp)
+            result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "setOptOut":
         if let callArguments = call.arguments as? [String: Any],
            let optOutVal = callArguments["optOutBoolean"] as? Bool {
             MParticle.sharedInstance().optOut = optOutVal
+            result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "upload":
         MParticle.sharedInstance().upload()
+        result(true)
     // identity methods:
     case "identify":
       if let callArguments = call.arguments as? [String: Any],
@@ -157,6 +171,8 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
           MParticle.sharedInstance().identity.identify(identityRequest, completion: {(identityResult: MPIdentityApiResult?, error: Error?) in
             result(convertToIdentityResultJson(result: identityResult, error: error))
           })
+      } else {
+        result(FlutterError(code: "INVALID_ARGUMENTS", message: "identityRequest is required for identify", details: nil))
       }
       break;
     case "login":
@@ -166,6 +182,8 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
           MParticle.sharedInstance().identity.login(identityRequest, completion: {(identityResult: MPIdentityApiResult?, error: Error?) in
             result(convertToIdentityResultJson(result: identityResult, error: error))
           })
+      } else {
+        result(FlutterError(code: "INVALID_ARGUMENTS", message: "identityRequest is required for login", details: nil))
       }
       break;
     case "logout":
@@ -175,6 +193,8 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
           MParticle.sharedInstance().identity.logout(identityRequest, completion: {(identityResult: MPIdentityApiResult?, error: Error?) in
             result(convertToIdentityResultJson(result: identityResult, error: error))
           })
+      } else {
+        result(FlutterError(code: "INVALID_ARGUMENTS", message: "identityRequest is required for logout", details: nil))
       }
       break;
     case "modify":
@@ -216,7 +236,7 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
            let mpid = Int(mpidString),
            let user = MParticle.sharedInstance().identity.getUser(NSNumber(value:mpid)) {
             // TimeInterval is provided in seconds while Dart expects epoch time in ms
-            result(String(user.firstSeen.timeIntervalSince1970 * 1000))
+            result(String(Int64((user.firstSeen.timeIntervalSince1970 * 1000).rounded())))
         } else {
             result("0")
         }
@@ -226,7 +246,7 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
            let mpid = Int(mpidString),
            let user = MParticle.sharedInstance().identity.getUser(NSNumber(value:mpid)) {
             // TimeInterval is provided in seconds while Dart expects epoch time in ms
-            result(String(user.lastSeen.timeIntervalSince1970 * 1000))
+            result(String(Int64((user.lastSeen.timeIntervalSince1970 * 1000).rounded())))
         } else {
             result("0")
         }
@@ -256,6 +276,9 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
            let mpid = Int(mpidString),
            let user = MParticle.sharedInstance().identity.getUser(NSNumber(value:mpid)) {
             user.incrementUserAttribute(attributeKey, byValue: attributeValue)
+            result(true)
+        } else {
+            result(false)
         }
     case "removeUserAttribute":
         if let callArguments = call.arguments as? [String: Any],
@@ -264,6 +287,9 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
            let mpid = Int(mpidString),
            let user = MParticle.sharedInstance().identity.getUser(NSNumber(value:mpid)) {
             user.removeAttribute(attributeKey)
+            result(true)
+        } else {
+            result(false)
         }
     case "setUserAttribute":
         if let callArguments = call.arguments as? [String: Any],
@@ -273,6 +299,9 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
            let mpid = Int64(mpidString),
            let user = MParticle.sharedInstance().identity.getUser(NSNumber(value:mpid)) {
             user.setUserAttribute(attributeKey, value: attributeValue)
+            result(true)
+        } else {
+            result(false)
         }
     case "setUserAttributeArray":
         if let callArguments = call.arguments as? [String: Any],
@@ -282,6 +311,9 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
            let mpid = Int64(mpidString),
            let user = MParticle.sharedInstance().identity.getUser(NSNumber(value:mpid)) {
             user.setUserAttributeList(attributeKey, values: attributeValue)
+            result(true)
+        } else {
+            result(false)
         }
     case "setUserTag":
         if let callArguments = call.arguments as? [String: Any],
@@ -290,6 +322,9 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
            let mpid = Int64(mpidString),
            let user = MParticle.sharedInstance().identity.getUser(NSNumber(value:mpid)) {
             user.setUserTag(attributeKey)
+            result(true)
+        } else {
+            result(false)
         }
     case "getGDPRConsentState":
         if let callArguments = call.arguments as? [String: Any],
@@ -303,7 +338,7 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
                     var consentDictionary = [String: Any]()
                     consentDictionary["consented"] = consentObject?.consented
                     consentDictionary["document"] = consentObject?.document
-                    consentDictionary["timestamp"] = consentObject?.timestamp.timeIntervalSince1970
+                    consentDictionary["timestamp"] = consentObject.map { Int64(($0.timestamp.timeIntervalSince1970 * 1000).rounded()) }
                     consentDictionary["location"] = consentObject?.location
                     consentDictionary["hardwareId"] = consentObject?.hardwareId
                     gdprConsentDictionary[purpose] = consentDictionary
@@ -339,8 +374,10 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
 
                newConsentState.addGDPRConsentState(consentGDPR, purpose: purpose)
                user.setConsentState(newConsentState)
+               result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "removeGDPRConsentState":
         if let callArguments = call.arguments as? [String: Any],
@@ -351,8 +388,10 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
            let consentState = user.consentState() {
             consentState.removeGDPRConsentState(withPurpose: purpose)
             user.setConsentState(consentState)
+            result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "getCCPAConsentState":
         if let callArguments = call.arguments as? [String: Any],
@@ -363,7 +402,7 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
             if let consentObject = user.consentState()?.ccpaConsentState() {
                 ccpaConsentDictionary["consented"] = consentObject.consented
                 ccpaConsentDictionary["document"] = consentObject.document
-                ccpaConsentDictionary["timestamp"] = consentObject.timestamp.timeIntervalSince1970
+                ccpaConsentDictionary["timestamp"] = Int64((consentObject.timestamp.timeIntervalSince1970 * 1000).rounded())
                 ccpaConsentDictionary["location"] = consentObject.location
                 ccpaConsentDictionary["hardwareId"] = consentObject.hardwareId
             }
@@ -393,8 +432,10 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
             }
             newConsentState.setCCPA(consentCCPA)
             user.setConsentState(newConsentState)
+            result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "removeCCPAConsentState":
         if let callArguments = call.arguments as? [String: Any],
@@ -404,8 +445,10 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
            let consentState = user.consentState() {
             consentState.removeCCPAConsentState()
             user.setConsentState(consentState)
+            result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "aliasUsers":
         if let callArguments = call.arguments as? [String: Any],
@@ -424,13 +467,19 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
                                              startTime: startTime,
                                              endTime: endTime)
                 MParticle.sharedInstance().identity.aliasUsers(request)
+                result(true)
             } else {
                 if let sourceUser = MParticle.sharedInstance().identity.getUser(NSNumber(value:sourceMPIDInteger)),
                    let destinationUser = MParticle.sharedInstance().identity.getUser(NSNumber(value:destinationMPIDInteger)) {
                     let request = MPAliasRequest(sourceUser:sourceUser, destinationUser:destinationUser)
                     MParticle.sharedInstance().identity.aliasUsers(request)
+                    result(true)
+                } else {
+                    result(false)
                 }
             }
+        } else {
+            result(false)
         }
     case "logCommerceEvent":
         if let callArguments = call.arguments as? [String: Any],
@@ -542,11 +591,14 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
             }
 
             MParticle.sharedInstance().logEvent(event)
+            result(true)
         } else {
             print("Incorrect argument for \(call.method) iOS method")
+            result(false)
         }
     case "setSdkVersion":
         MParticle._setWrapperSdk_internal(MPWrapperSdk.flutter, version: MparticleFlutterSdkPlugin.wrapperSdkVersion)
+        result(true)
     case "roktSubscribeToEvents":
         if let callArguments = call.arguments as? [String: Any],
            let identifier = callArguments["identifier"] as? String {
@@ -559,7 +611,7 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
     case "roktSelectPlacements":
         if let callArguments = call.arguments as? [String: Any],
             let placementId = callArguments["placementId"] as? String {
-            let attributes = callArguments["attributes"] as? [String: String] ?? [:]
+            let attributes = convertToStringMap(callArguments["attributes"])
 
             var placeholders: [String: RoktEmbeddedView] = [:]
             if let placeholderDict = callArguments["placeholders"] as? [Int64: String] {
@@ -610,7 +662,7 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
     case "roktSelectShoppableAds":
         if let callArguments = call.arguments as? [String: Any],
            let identifier = callArguments["identifier"] as? String {
-            let attributes = callArguments["attributes"] as? [String: String] ?? [:]
+            let attributes = convertToStringMap(callArguments["attributes"])
             var roktConfig: RoktConfig?
             if let configMap = callArguments["config"] as? [String: Any] {
                 roktConfig = buildRoktConfig(configMap: configMap)
@@ -629,7 +681,29 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
         }
     default:
         print("mParticle flutter SDK for iOS does not support \(call.method)")
+        result(FlutterMethodNotImplemented)
     }
+  }
+
+  private func convertToStringMap(_ raw: Any?) -> [String: String] {
+    guard let dict = raw as? [String: Any] else { return [:] }
+    var mapped: [String: String] = [:]
+    for (key, value) in dict {
+      if value is NSNull {
+        continue
+      } else if let str = value as? String {
+        mapped[key] = str
+      } else if let num = value as? NSNumber {
+        if CFGetTypeID(num) == CFBooleanGetTypeID() {
+          mapped[key] = num.boolValue ? "true" : "false"
+        } else {
+          mapped[key] = num.stringValue
+        }
+      } else {
+        mapped[key] = String(describing: value)
+      }
+    }
+    return mapped
   }
 
   private func registerPartnerFonts(_ typefaces: Dictionary<String, String>) {
