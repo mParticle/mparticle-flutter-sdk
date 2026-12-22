@@ -17,7 +17,7 @@ jobs:
         with:
           xcode-version: "16.4"
       - name: Setup Flutter SDK
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: ${{ vars.FLUTTER_VERSION }}
           channel: stable
@@ -125,7 +125,7 @@ jobs:
         with:
           xcode-version: "16.4"
       - name: Setup Flutter SDK
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           # The plugin's Package.swift depends on the generated FlutterFramework
           # package, which only exists in Flutter 3.41 and later.
