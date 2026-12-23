@@ -9,14 +9,31 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
   static let wrapperSdkVersion = "2.3.3"
   fileprivate static let VIEW_CALL_DELEGATE = "rokt_sdk.rokt.com/rokt_layout"
   private static let ROKT_METHODS: Set<String> = ["roktSubscribeToEvents", "roktSelectPlacements", "roktSelectShoppableAds", "roktPurchaseFinalized"]
+  private static let reportWrapperRouteSelector = NSSelectorFromString(
+    "mp_reportWrapperRoute:routeKey:attributes:hostController:"
+  )
+  private static let registrarViewControllerSelector = NSSelectorFromString("viewController")
+  private static let sharedApplicationSelector = NSSelectorFromString("sharedApplication")
+  private typealias SharedApplicationIMP = @convention(c) (AnyClass, Selector) -> UIApplication?
+  private typealias ReportWrapperRouteIMP = @convention(c) (
+    AnyObject,
+    Selector,
+    NSString?,
+    NSString?,
+    NSDictionary?,
+    UIViewController
+  ) -> Void
+  private static var loggedUnsupportedWrapperRouteSpi = false
   let roktLayoutFactory: RoktLayoutFactory
   let channel: FlutterMethodChannel
   let registrar: FlutterPluginRegistrar
+  private let messenger: FlutterBinaryMessenger
   private let roktEventHandler: RoktEventHandler
 
   init(messenger: FlutterBinaryMessenger, registrar: FlutterPluginRegistrar) {
     self.roktLayoutFactory = RoktLayoutFactory(messenger: messenger)
     self.registrar = registrar
+    self.messenger = messenger
     self.channel = FlutterMethodChannel(name: "mparticle_flutter_sdk", binaryMessenger: messenger)
     self.roktEventHandler = RoktEventHandler(messenger: messenger)
   }
@@ -140,6 +157,8 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
             print("Incorrect argument for \(call.method) iOS method")
             result(false)
         }
+    case "reportWrapperRoute":
+        self.reportWrapperRoute(call, result: result)
     case "setATTStatus":
         if let callArguments = call.arguments as? [String: Any],
            let rawATTStatus = callArguments["attStatus"] as? NSNumber,
@@ -718,6 +737,164 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
         let fontUrl = NSURL(fileURLWithPath: filePath)
         CTFontManagerRegisterFontsForURL(fontUrl, .process, &errorRef)
     }
+  }
+
+  private func reportWrapperRoute(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let callArguments = call.arguments as? [String: Any],
+          let screenName = callArguments["screenName"] as? String,
+          !screenName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      result(false)
+      return
+    }
+    let routeKey = callArguments["routeKey"] as? String
+    let rawAttributes = callArguments["attributes"] as? [String: Any]
+    let sanitizedAttributes: [String: String]? = rawAttributes.flatMap { attrs in
+      var filtered: [String: String] = [:]
+      for (key, value) in attrs {
+        if let stringValue = value as? String {
+          filtered[key] = stringValue
+        }
+      }
+      return filtered.isEmpty ? nil : filtered
+    }
+
+    let invokeOnMain = {
+      guard let hostController = self.resolveHostViewController() else {
+        result(false)
+        return
+      }
+      let instance = MParticle.sharedInstance()
+      guard instance.responds(to: Self.reportWrapperRouteSelector),
+            let imp = instance.method(for: Self.reportWrapperRouteSelector) else {
+        if !Self.loggedUnsupportedWrapperRouteSpi {
+          Self.loggedUnsupportedWrapperRouteSpi = true
+          NSLog("[mParticle] Automatic wrapper screen tracking requires mParticle Apple SDK 9.11.0 or later via Swift Package Manager; ignoring reportWrapperRoute.")
+        }
+        result(false)
+        return
+      }
+      let function = unsafeBitCast(imp, to: ReportWrapperRouteIMP.self)
+      function(
+        instance,
+        Self.reportWrapperRouteSelector,
+        screenName as NSString,
+        routeKey as NSString?,
+        sanitizedAttributes as NSDictionary?,
+        hostController
+      )
+      result(true)
+    }
+
+    if Thread.isMainThread {
+      invokeOnMain()
+    } else {
+      DispatchQueue.main.async(execute: invokeOnMain)
+    }
+  }
+
+  private func resolveHostViewController() -> UIViewController? {
+    // Flutter 3.38+ exposes viewController on FlutterPluginRegistrar (scene- and
+    // extension-safe, scoped to this engine). Query dynamically to keep building
+    // against Flutter 3.19-3.37.
+    if registrar.responds(to: Self.registrarViewControllerSelector) {
+      return registrar.perform(Self.registrarViewControllerSelector)?
+        .takeUnretainedValue() as? UIViewController
+    }
+    // On Flutter < 3.38, scan the host app's windows for an exact
+    // binaryMessenger match with no fallback to another engine or root view.
+    guard let app = Self.sharedApplicationIfAvailable() else {
+      return nil
+    }
+    return findMatchingFlutterViewController(in: app)
+  }
+
+  private static func sharedApplicationIfAvailable() -> UIApplication? {
+    // Look up sharedApplication dynamically so APPLICATION_EXTENSION_API_ONLY=YES builds succeed.
+    if Bundle.main.bundlePath.hasSuffix(".appex") {
+      return nil
+    }
+    guard let method = class_getClassMethod(UIApplication.self, sharedApplicationSelector) else {
+      return nil
+    }
+    let imp = method_getImplementation(method)
+    let function = unsafeBitCast(imp, to: SharedApplicationIMP.self)
+    return function(UIApplication.self, sharedApplicationSelector)
+  }
+
+  private func findMatchingFlutterViewController(in app: UIApplication) -> UIViewController? {
+    let scenes = app.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let orderedScenes =
+      scenes.filter { $0.activationState == .foregroundActive }
+      + scenes.filter { $0.activationState == .foregroundInactive }
+      + scenes.filter {
+        $0.activationState != .foregroundActive && $0.activationState != .foregroundInactive
+      }
+
+    var candidateWindows: [UIWindow] = []
+    var seenWindows = Set<ObjectIdentifier>()
+    func appendWindow(_ window: UIWindow?) {
+      guard let window else { return }
+      if seenWindows.insert(ObjectIdentifier(window)).inserted {
+        candidateWindows.append(window)
+      }
+    }
+
+    for scene in orderedScenes {
+      for window in scene.windows where window.isKeyWindow { appendWindow(window) }
+      for window in scene.windows where !window.isKeyWindow && !window.isHidden { appendWindow(window) }
+      for window in scene.windows where !window.isKeyWindow && window.isHidden { appendWindow(window) }
+    }
+    if let delegateWindow = app.delegate?.window ?? nil {
+      appendWindow(delegateWindow)
+    }
+    if let legacyWindows = app.value(forKey: "windows") as? [UIWindow] {
+      for window in legacyWindows where window.isKeyWindow { appendWindow(window) }
+      for window in legacyWindows where !window.isKeyWindow && !window.isHidden { appendWindow(window) }
+      for window in legacyWindows where !window.isKeyWindow && window.isHidden { appendWindow(window) }
+    }
+
+    for window in candidateWindows {
+      guard let root = window.rootViewController else { continue }
+      var visited = Set<ObjectIdentifier>()
+      if let exactHost = findFlutterViewController(from: root, visited: &visited) {
+        return exactHost
+      }
+    }
+    return nil
+  }
+
+  private func findFlutterViewController(
+    from controller: UIViewController,
+    visited: inout Set<ObjectIdentifier>
+  ) -> UIViewController? {
+    guard visited.insert(ObjectIdentifier(controller)).inserted else { return nil }
+
+    if let presented = controller.presentedViewController,
+       let nested = findFlutterViewController(from: presented, visited: &visited) {
+      return nested
+    }
+    if let nav = controller as? UINavigationController,
+       let top = nav.topViewController,
+       let nested = findFlutterViewController(from: top, visited: &visited) {
+      return nested
+    }
+    if let tab = controller as? UITabBarController,
+       let selected = tab.selectedViewController,
+       let nested = findFlutterViewController(from: selected, visited: &visited) {
+      return nested
+    }
+    for child in controller.children.reversed() {
+      if let nested = findFlutterViewController(from: child, visited: &visited) {
+        return nested
+      }
+    }
+    guard let flutterController = controller as? FlutterViewController else {
+      return nil
+    }
+    return ObjectIdentifier(flutterController.binaryMessenger as AnyObject)
+      == ObjectIdentifier(messenger as AnyObject)
+      ? flutterController
+      : nil
   }
 }
 

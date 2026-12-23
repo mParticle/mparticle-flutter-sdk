@@ -1,5 +1,6 @@
 package com.mparticle.mparticle_flutter_sdk
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import androidx.annotation.NonNull
@@ -59,6 +60,7 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
       "getAppName" -> result.success("Android ${android.os.Build.VERSION.RELEASE}")
       "logEvent" -> this.logEvent(call, result)
       "logScreenEvent" -> this.logScreen(call, result)
+      "reportWrapperRoute" -> this.reportWrapperRoute(call, result)
       "logError" -> this.logError(call, result)
       "logPushRegistration" -> this.logPushRegistration(call, result)
       "setOptOut" -> this.setOptOut(call, result)
@@ -316,6 +318,35 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
         instance?.logScreen(event)
         result.success(instance != null)
       }
+    } catch (e: Exception) {
+      result.error(TAG, e.getLocalizedMessage(), null)
+    }
+  }
+
+  @SuppressLint("RestrictedApi")
+  private fun reportWrapperRoute(call: MethodCall, result: Result) {
+    try {
+      val screenName: String? = call.argument("screenName")
+      if (screenName.isNullOrBlank()) {
+        result.success(false)
+        return
+      }
+      val routeKey: String? = call.argument("routeKey")
+      val rawAttributes: Map<*, *>? = call.argument("attributes")
+      val attributes: Map<String, String>? = rawAttributes
+        ?.mapNotNull { (key, value) ->
+          if (key is String && value is String) key to value else null
+        }
+        ?.toMap()
+        ?.takeIf { it.isNotEmpty() }
+      val hostActivity = activity
+      val instance = MParticle.getInstance()
+      if (hostActivity == null || instance == null) {
+        result.success(false)
+        return
+      }
+      instance.Internal().reportWrapperRoute(screenName, routeKey, attributes, hostActivity)
+      result.success(true)
     } catch (e: Exception) {
       result.error(TAG, e.getLocalizedMessage(), null)
     }

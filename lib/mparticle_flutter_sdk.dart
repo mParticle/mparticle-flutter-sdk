@@ -178,6 +178,28 @@ class MparticleFlutterSdk {
     });
   }
 
+  /// Reports the current visible Flutter route to the native SDK's automatic
+  /// screen tracker without tripping the manual screen-logging latch.
+  ///
+  /// Returns `true` only when the bridge dispatched the call to native code;
+  /// both native entry points return `void` and may still suppress the event,
+  /// so callers must not treat `true` as an event receipt. Returns `false` on
+  /// Web, when no host controller or activity belongs to this engine, when
+  /// [screenName] is blank, or when the Apple SDK selector is unavailable.
+  Future<bool> reportWrapperRoute({
+    required String screenName,
+    String? routeKey,
+    Map<String, String?>? attributes,
+  }) async {
+    final bool? reported =
+        await _channel.invokeMethod<bool>('reportWrapperRoute', {
+      'screenName': screenName,
+      'routeKey': routeKey,
+      'attributes': attributes,
+    });
+    return reported ?? false;
+  }
+
   /// Sets the [attStatus] with a [timestampInMillis] for iOS
   Future<void> setATTStatus({
     required MPATTAuthorizationStatus attStatus,

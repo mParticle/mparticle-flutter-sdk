@@ -251,6 +251,70 @@ void main() {
       );
     });
 
+    test('report wrapper route', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        channel,
+        (MethodCall call) async {
+          methodCall = call;
+          return true;
+        },
+      );
+
+      final bool reported = await mp.reportWrapperRoute(
+        screenName: '/checkout',
+        routeKey: 'route-1',
+        attributes: {'step': 'payment'},
+      );
+
+      expect(reported, isTrue);
+      expect(
+        methodCall,
+        isMethodCall('reportWrapperRoute', arguments: {
+          'screenName': '/checkout',
+          'routeKey': 'route-1',
+          'attributes': {'step': 'payment'},
+        }),
+      );
+    });
+
+    test('report wrapper route returns false when native declines', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        channel,
+        (MethodCall call) async {
+          methodCall = call;
+          return false;
+        },
+      );
+
+      final bool reported = await mp.reportWrapperRoute(screenName: '/home');
+
+      expect(reported, isFalse);
+      expect(
+        methodCall,
+        isMethodCall('reportWrapperRoute', arguments: {
+          'screenName': '/home',
+          'routeKey': null,
+          'attributes': null,
+        }),
+      );
+    });
+
+    test('report wrapper route returns false when channel returns null', () async {
+      final bool reported = await mp.reportWrapperRoute(screenName: '/home');
+
+      expect(reported, isFalse);
+      expect(
+        methodCall,
+        isMethodCall('reportWrapperRoute', arguments: {
+          'screenName': '/home',
+          'routeKey': null,
+          'attributes': null,
+        }),
+      );
+    });
+
     test('set att status', () async {
       mp.setATTStatus(
           attStatus: MPATTAuthorizationStatus.Authorized,
