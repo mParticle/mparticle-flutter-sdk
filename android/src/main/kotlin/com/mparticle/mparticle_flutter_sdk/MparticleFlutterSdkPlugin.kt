@@ -25,6 +25,7 @@ import com.mparticle.commerce.*
 import com.mparticle.consent.CCPAConsent
 import com.mparticle.consent.ConsentState
 import com.mparticle.consent.GDPRConsent
+import com.mparticle.internal.Logger
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 
@@ -44,6 +45,12 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
   private var flutterAssets: FlutterPlugin.FlutterAssets? = null
   private var applicationContext: Context? = null
   private var activity: Activity? = null
+  private data class WrapperRouteArgs(
+    val screenName: String,
+    val routeKey: String?,
+    val attributes: Map<String, String>?,
+  )
+  private var lastWrapperRoute: WrapperRouteArgs? = null
 
   override fun onAttachedToEngine(@NonNull flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
     channel = MethodChannel(flutterPluginBinding.binaryMessenger, "mparticle_flutter_sdk")
@@ -61,6 +68,10 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
       "logEvent" -> this.logEvent(call, result)
       "logScreenEvent" -> this.logScreen(call, result)
       "reportWrapperRoute" -> this.reportWrapperRoute(call, result)
+      "clearWrapperRoute" -> {
+        lastWrapperRoute = null
+        result.success(true)
+      }
       "logError" -> this.logError(call, result)
       "logPushRegistration" -> this.logPushRegistration(call, result)
       "setOptOut" -> this.setOptOut(call, result)
@@ -244,6 +255,7 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
 
   override fun onAttachedToActivity(binding: ActivityPluginBinding) {
     activity = binding.activity
+    replayLastWrapperRouteIfReady()
   }
 
   override fun onDetachedFromActivityForConfigChanges() {
@@ -252,6 +264,7 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
 
   override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
     activity = binding.activity
+    replayLastWrapperRouteIfReady()
   }
 
   override fun onDetachedFromActivity() {
@@ -314,6 +327,7 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
         }
       }
       val event = builder.build()
+      lastWrapperRoute = null
       MParticle.getInstance().let { instance ->
         instance?.logScreen(event)
         result.success(instance != null)
@@ -328,10 +342,11 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
     try {
       val screenName: String? = call.argument("screenName")
       if (screenName.isNullOrBlank()) {
+        lastWrapperRoute = null
         result.success(false)
         return
       }
-      val routeKey: String? = call.argument("routeKey")
+      val routeKey: String? = call.argument<String>("routeKey")?.takeIf { it.isNotBlank() }
       val rawAttributes: Map<*, *>? = call.argument("attributes")
       val attributes: Map<String, String>? = rawAttributes
         ?.mapNotNull { (key, value) ->
@@ -341,14 +356,47 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
         ?.takeIf { it.isNotEmpty() }
       val hostActivity = activity
       val instance = MParticle.getInstance()
-      if (hostActivity == null || instance == null) {
+      if (instance != null && instance.getOptOut() == true) {
+        lastWrapperRoute = null
         result.success(false)
         return
       }
-      instance.Internal().reportWrapperRoute(screenName, routeKey, attributes, hostActivity)
+      val route = WrapperRouteArgs(screenName, routeKey, attributes)
+      lastWrapperRoute = route
+      if (hostActivity == null || instance == null) {
+        result.success(true)
+        return
+      }
+      instance.Internal().reportWrapperRoute(
+        route.screenName,
+        route.routeKey,
+        route.attributes,
+        hostActivity,
+      )
       result.success(true)
     } catch (e: Exception) {
       result.error(TAG, e.getLocalizedMessage(), null)
+    }
+  }
+
+  @SuppressLint("RestrictedApi")
+  private fun replayLastWrapperRouteIfReady() {
+    val route = lastWrapperRoute ?: return
+    val hostActivity = activity ?: return
+    val instance = MParticle.getInstance() ?: return
+    if (instance.getOptOut() == true) {
+      lastWrapperRoute = null
+      return
+    }
+    try {
+      instance.Internal().reportWrapperRoute(
+        route.screenName,
+        route.routeKey,
+        route.attributes,
+        hostActivity,
+      )
+    } catch (e: Exception) {
+      Logger.warning("Failed to replay wrapper route on Activity attach: ${e.javaClass.simpleName}")
     }
   }
 
@@ -508,6 +556,9 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
       val optOutBoolean: Boolean? = call.argument("optOutBoolean")
       if (optOutBoolean == null) {
         return
+      }
+      if (optOutBoolean) {
+        lastWrapperRoute = null
       }
 
       MParticle.getInstance().let { instance ->
@@ -792,6 +843,7 @@ class MparticleFlutterSdkPlugin: FlutterPlugin, MethodCallHandler, ActivityAware
   }
 
   override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
+    lastWrapperRoute = null
     channel.setMethodCallHandler(null)
   }
 

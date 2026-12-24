@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `MParticleNavigatorObserver` for automatic screen tracking and `Rokt.selectPlacements` route correlation across Dart, Android, iOS, and Web (no-op)
+
+### Changed
+
+- Require mParticle Android core SDK (`com.mparticle:android-core`) 6.3.0 (and bump `compileOnly` `android-rokt-kit` to 6.3.0 for keyed placements) and mParticle Apple SDK 9.11.0 via Swift Package Manager; CocoaPods stays at 9.7.6 with route reporting as a no-op
+
 ### Fixed
 
 - Report this SDK's version to mParticle on Android instead of an empty string, so kits receive it

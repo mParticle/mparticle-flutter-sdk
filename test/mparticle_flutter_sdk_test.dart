@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mparticle_flutter_sdk/mparticle_flutter_sdk.dart';
@@ -251,68 +254,75 @@ void main() {
       );
     });
 
-    test('report wrapper route', () async {
+    test('observer reports wrapper route with key and attributes', () async {
+      final List<MethodCall> calls = <MethodCall>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
         channel,
         (MethodCall call) async {
-          methodCall = call;
+          calls.add(call);
           return true;
         },
       );
-
-      final bool reported = await mp.reportWrapperRoute(
-        screenName: '/checkout',
-        routeKey: 'route-1',
-        attributes: {'step': 'payment'},
+      final MParticleNavigatorObserver observer = MParticleNavigatorObserver(
+        attributesExtractor: (_) => {'step': 'payment'},
       );
-
-      expect(reported, isTrue);
-      expect(
-        methodCall,
-        isMethodCall('reportWrapperRoute', arguments: {
-          'screenName': '/checkout',
-          'routeKey': 'route-1',
-          'attributes': {'step': 'payment'},
-        }),
+      final Route<void> route = MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/checkout'),
+        builder: (_) => const SizedBox.shrink(),
       );
+      addTearDown(() async {
+        observer.didPop(route, null);
+        await Future<void>.delayed(Duration.zero);
+      });
+
+      observer.didPush(route, null);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(calls, hasLength(1));
+      expect(calls.single.method, 'reportWrapperRoute');
+      final Map<Object?, Object?> args =
+          calls.single.arguments as Map<Object?, Object?>;
+      expect(args['screenName'], '/checkout');
+      expect(args['routeKey'], isA<String>());
+      expect((args['routeKey'] as String).isNotEmpty, isTrue);
+      expect(args['attributes'], {'step': 'payment'});
     });
 
-    test('report wrapper route returns false when native declines', () async {
+    test('observer skips blank screen name and clears active routeKey',
+        () async {
+      final List<MethodCall> calls = <MethodCall>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
         channel,
         (MethodCall call) async {
-          methodCall = call;
-          return false;
+          calls.add(call);
+          return call.method == 'reportWrapperRoute' ? true : null;
         },
       );
-
-      final bool reported = await mp.reportWrapperRoute(screenName: '/home');
-
-      expect(reported, isFalse);
-      expect(
-        methodCall,
-        isMethodCall('reportWrapperRoute', arguments: {
-          'screenName': '/home',
-          'routeKey': null,
-          'attributes': null,
-        }),
+      final MParticleNavigatorObserver observer = MParticleNavigatorObserver();
+      final Route<void> home = MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/home'),
+        builder: (_) => const SizedBox.shrink(),
       );
-    });
-
-    test('report wrapper route returns false when channel returns null', () async {
-      final bool reported = await mp.reportWrapperRoute(screenName: '/home');
-
-      expect(reported, isFalse);
-      expect(
-        methodCall,
-        isMethodCall('reportWrapperRoute', arguments: {
-          'screenName': '/home',
-          'routeKey': null,
-          'attributes': null,
-        }),
+      final Route<void> blank = MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '   '),
+        builder: (_) => const SizedBox.shrink(),
       );
+      addTearDown(() async {
+        observer.didPop(blank, null);
+        await Future<void>.delayed(Duration.zero);
+      });
+
+      observer.didPush(home, null);
+      observer.didPush(blank, home);
+      await mp.rokt.selectPlacements(identifier: 'placement1');
+
+      expect(calls.map((MethodCall c) => c.method).toList(),
+          ['reportWrapperRoute', 'clearWrapperRoute', 'roktSelectPlacements']);
+      final Map<Object?, Object?> placementArgs =
+          calls.last.arguments as Map<Object?, Object?>;
+      expect(placementArgs.containsKey('routeKey'), isFalse);
     });
 
     test('set att status', () async {
@@ -552,6 +562,113 @@ void main() {
             'fontFilePathMap': null,
             'placeholders': {1: 'placeholder1'},
           }));
+    });
+
+    test('rokt select placements forwards active routeKey until cleared',
+        () async {
+      final List<MethodCall> calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        channel,
+        (MethodCall call) async {
+          calls.add(call);
+          methodCall = call;
+          return call.method == 'reportWrapperRoute' ? true : null;
+        },
+      );
+
+      final MParticleNavigatorObserver observer = MParticleNavigatorObserver();
+      final Route<void> route = MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/checkout'),
+        builder: (_) => const SizedBox.shrink(),
+      );
+      addTearDown(() async {
+        observer.didPop(route, null);
+        await Future<void>.delayed(Duration.zero);
+      });
+
+      observer.didPush(route, null);
+      final String routeKey =
+          (calls.first.arguments as Map<Object?, Object?>)['routeKey'] as String;
+      await mp.rokt.selectPlacements(identifier: 'placement1');
+      expect(
+        methodCall,
+        isMethodCall('roktSelectPlacements', arguments: {
+          'placementId': 'placement1',
+          'attributes': null,
+          'config': null,
+          'fontFilePathMap': null,
+          'routeKey': routeKey,
+        }),
+      );
+
+      await mp.logScreenEvent(ScreenEvent(eventName: 'Manual'));
+      await mp.rokt.selectPlacements(identifier: 'placement1');
+      expect(
+        methodCall,
+        isMethodCall('roktSelectPlacements', arguments: {
+          'placementId': 'placement1',
+          'attributes': null,
+          'config': null,
+          'fontFilePathMap': null,
+        }),
+      );
+    });
+
+    test('stale failed route report does not clear newer active routeKey',
+        () async {
+      final Completer<bool> first = Completer<bool>();
+      final Completer<bool> second = Completer<bool>();
+      final List<MethodCall> calls = <MethodCall>[];
+      int routeCalls = 0;
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        channel,
+        (MethodCall call) async {
+          calls.add(call);
+          methodCall = call;
+          if (call.method == 'reportWrapperRoute') {
+            routeCalls++;
+            return routeCalls == 1 ? first.future : second.future;
+          }
+          return null;
+        },
+      );
+
+      final MParticleNavigatorObserver observer = MParticleNavigatorObserver();
+      final Route<void> r1 = MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/first'),
+        builder: (_) => const SizedBox.shrink(),
+      );
+      final Route<void> r2 = MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '/second'),
+        builder: (_) => const SizedBox.shrink(),
+      );
+      addTearDown(() async {
+        observer.didPop(r2, null);
+        await Future<void>.delayed(Duration.zero);
+      });
+
+      observer.didPush(r1, null);
+      observer.didPush(r2, r1);
+      final String key2 =
+          (calls[1].arguments as Map<Object?, Object?>)['routeKey'] as String;
+      second.complete(true);
+      first.complete(false);
+      await Future<void>.delayed(Duration.zero);
+
+      await mp.rokt.selectPlacements(identifier: 'placement1');
+      expect(
+        methodCall,
+        isMethodCall('roktSelectPlacements', arguments: {
+          'placementId': 'placement1',
+          'attributes': null,
+          'config': null,
+          'fontFilePathMap': null,
+          'routeKey': key2,
+        }),
+      );
     });
 
     test('rokt purchase finalized', () async {

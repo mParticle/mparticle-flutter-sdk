@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -25,6 +26,7 @@ import 'identity/alias_request.dart';
 import 'identity/identity_api_result.dart';
 
 part './kits/rokt_layout.dart';
+part './mparticle_navigator_observer.dart';
 
 /// The interface that implements the mParticle Dart SDK.
 class MparticleFlutterSdk {
@@ -62,6 +64,90 @@ class MparticleFlutterSdk {
   Rokt rokt = new Rokt._();
 
   static final Map<int, String> _placeholders = {};
+  static String? _activeRouteKey;
+  static int _activeRouteGeneration = 0;
+  static final Map<Object, void Function()> _pendingWrapperRouteActions =
+      <Object, void Function()>{};
+  static bool _pendingWrapperRouteScheduled = false;
+  static Completer<void>? _pendingWrapperRouteCompleter;
+  static final _WrapperRouteLifecycleObserver _wrapperRouteLifecycleObserver =
+      _WrapperRouteLifecycleObserver();
+
+  static void _setActiveRouteKey(String? routeKey) {
+    _activeRouteGeneration++;
+    _activeRouteKey =
+        (routeKey != null && routeKey.trim().isNotEmpty) ? routeKey : null;
+    if (_activeRouteKey == null) {
+      _wrapperRouteLifecycleObserver.detach();
+    }
+  }
+
+  static void _clearActiveRouteKey() {
+    _activeRouteGeneration++;
+    _cancelPendingWrapperRoute();
+    _activeRouteKey = null;
+    _wrapperRouteLifecycleObserver.detach();
+  }
+
+  static void _cancelPendingWrapperRoute() {
+    _pendingWrapperRouteActions.clear();
+    _completePendingWrapperRouteWaiter();
+  }
+
+  static void _completePendingWrapperRouteWaiter() {
+    final Completer<void>? completer = _pendingWrapperRouteCompleter;
+    _pendingWrapperRouteCompleter = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  static void _scheduleWrapperRouteAction(
+    Object scope,
+    void Function() action,
+  ) {
+    _pendingWrapperRouteActions.remove(scope);
+    _pendingWrapperRouteActions[scope] = action;
+    if (_pendingWrapperRouteCompleter == null) {
+      _pendingWrapperRouteCompleter = Completer<void>();
+    }
+    if (_pendingWrapperRouteScheduled) {
+      return;
+    }
+    _pendingWrapperRouteScheduled = true;
+    scheduleMicrotask(() {
+      _pendingWrapperRouteScheduled = false;
+      final List<void Function()> actions =
+          _pendingWrapperRouteActions.values.toList();
+      _pendingWrapperRouteActions.clear();
+      try {
+        for (final void Function() pending in actions) {
+          try {
+            pending();
+          } catch (error) {
+            debugPrint(
+              '[mParticle] Failed to process pending wrapper route '
+              '(${error.runtimeType}).',
+            );
+          }
+        }
+      } finally {
+        if (_pendingWrapperRouteActions.isEmpty) {
+          _completePendingWrapperRouteWaiter();
+        }
+      }
+    });
+  }
+
+  Future<void> _clearWrapperRoute() async {
+    await _channel.invokeMethod<bool>('clearWrapperRoute');
+  }
+
+  Future<bool> _replayPendingWrapperRoute() async {
+    final bool? settled =
+        await _channel.invokeMethod<bool>('replayPendingWrapperRoute');
+    return settled ?? true;
+  }
 
   /// Returns the appName set in your web SDK.  There is no iOS or Android equivalent.
   Future<String?> get getAppName async {
@@ -171,6 +257,7 @@ class MparticleFlutterSdk {
 
   /// Logs a screen event (in web parlance, a 'page view') with an [eventName], [customAttributes], and [customFlags]
   Future<void> logScreenEvent(ScreenEvent screenEvent) async {
+    _clearActiveRouteKey();
     return await _channel.invokeMethod('logScreenEvent', {
       'eventName': screenEvent.eventName,
       'customAttributes': screenEvent.customAttributes,
@@ -178,26 +265,47 @@ class MparticleFlutterSdk {
     });
   }
 
-  /// Reports the current visible Flutter route to the native SDK's automatic
-  /// screen tracker without tripping the manual screen-logging latch.
-  ///
-  /// Returns `true` only when the bridge dispatched the call to native code;
-  /// both native entry points return `void` and may still suppress the event,
-  /// so callers must not treat `true` as an event receipt. Returns `false` on
-  /// Web, when no host controller or activity belongs to this engine, when
-  /// [screenName] is blank, or when the Apple SDK selector is unavailable.
-  Future<bool> reportWrapperRoute({
+  Future<bool> _reportWrapperRoute({
     required String screenName,
     String? routeKey,
     Map<String, String?>? attributes,
+    bool updateActiveRoute = true,
   }) async {
-    final bool? reported =
-        await _channel.invokeMethod<bool>('reportWrapperRoute', {
-      'screenName': screenName,
-      'routeKey': routeKey,
-      'attributes': attributes,
-    });
-    return reported ?? false;
+    if (screenName.trim().isEmpty) {
+      return false;
+    }
+    final String? normalizedRouteKey =
+        (routeKey != null && routeKey.trim().isNotEmpty) ? routeKey : null;
+    if (updateActiveRoute) {
+      _setActiveRouteKey(normalizedRouteKey);
+    }
+    final int generation = _activeRouteGeneration;
+    if (_activeRouteKey == normalizedRouteKey && normalizedRouteKey != null) {
+      _wrapperRouteLifecycleObserver.attach();
+    }
+    try {
+      final bool? reported =
+          await _channel.invokeMethod<bool>('reportWrapperRoute', {
+        'screenName': screenName,
+        'routeKey': normalizedRouteKey,
+        'attributes': attributes,
+      });
+      final bool accepted = reported ?? false;
+      if (!accepted &&
+          _activeRouteGeneration == generation &&
+          _activeRouteKey == normalizedRouteKey) {
+        _activeRouteKey = null;
+        _wrapperRouteLifecycleObserver.detach();
+      }
+      return accepted;
+    } catch (_) {
+      if (_activeRouteGeneration == generation &&
+          _activeRouteKey == normalizedRouteKey) {
+        _activeRouteKey = null;
+        _wrapperRouteLifecycleObserver.detach();
+      }
+      rethrow;
+    }
   }
 
   /// Sets the [attStatus] with a [timestampInMillis] for iOS
@@ -347,6 +455,12 @@ class Rokt {
     RoktConfig? roktConfig,
     Map<String, String>? fontFilePathMap,
   }) async {
+    final String? routeKey = MparticleFlutterSdk._activeRouteKey;
+    final Future<void>? pending =
+        MparticleFlutterSdk._pendingWrapperRouteCompleter?.future;
+    if (pending != null) {
+      await pending;
+    }
     var params = {
       'placementId': identifier,
       'attributes': attributes,
@@ -356,6 +470,9 @@ class Rokt {
 
     if (MparticleFlutterSdk._placeholders.isNotEmpty) {
       params['placeholders'] = MparticleFlutterSdk._placeholders;
+    }
+    if (routeKey != null) {
+      params['routeKey'] = routeKey;
     }
     return await _channel.invokeMethod('roktSelectPlacements', params);
   }
@@ -466,4 +583,77 @@ enum ColorMode {
 
   /// Request System's current configuration
   system
+}
+
+class _WrapperRouteLifecycleObserver with WidgetsBindingObserver {
+  bool _attached = false;
+
+  void attach() {
+    if (_attached ||
+        kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return;
+    }
+    WidgetsBinding.instance.addObserver(this);
+    _attached = true;
+  }
+
+  void detach() {
+    if (!_attached) {
+      return;
+    }
+    WidgetsBinding.instance.removeObserver(this);
+    _attached = false;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed ||
+        MparticleFlutterSdk._activeRouteKey == null) {
+      return;
+    }
+    final int generation = MparticleFlutterSdk._activeRouteGeneration;
+    unawaited(_replayAndMaybeRetry(generation, allowPostFrameRetry: true));
+  }
+
+  Future<void> _replayAndMaybeRetry(
+    int generation, {
+    required bool allowPostFrameRetry,
+  }) async {
+    final MparticleFlutterSdk sdk =
+        MparticleFlutterSdk._instance ?? MparticleFlutterSdk();
+    final bool settled;
+    try {
+      settled = await sdk._replayPendingWrapperRoute();
+    } on MissingPluginException {
+      detach();
+      return;
+    } catch (error) {
+      debugPrint(
+        '[mParticle] Failed to replay pending wrapper route '
+        '(${error.runtimeType}).',
+      );
+      return;
+    }
+    if (settled) {
+      if (MparticleFlutterSdk._activeRouteGeneration == generation) {
+        detach();
+      }
+      return;
+    }
+    if (!allowPostFrameRetry ||
+        !_attached ||
+        MparticleFlutterSdk._activeRouteGeneration != generation) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_attached ||
+          MparticleFlutterSdk._activeRouteGeneration != generation ||
+          MparticleFlutterSdk._activeRouteKey == null) {
+        return;
+      }
+      unawaited(_replayAndMaybeRetry(generation, allowPostFrameRetry: false));
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
 }

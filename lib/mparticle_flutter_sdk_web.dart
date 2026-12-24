@@ -29,7 +29,8 @@ class MparticleFlutterSdkWeb {
   /// Note: Check the "federated" architecture for a new way of doing this:
   /// https://flutter.dev/go/federated-plugins
   Future<dynamic> handleMethodCall(MethodCall call) async {
-    if (call.method == 'reportWrapperRoute') {
+    if (call.method == 'reportWrapperRoute' ||
+        call.method == 'clearWrapperRoute') {
       return false;
     }
 

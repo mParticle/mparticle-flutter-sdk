@@ -434,6 +434,93 @@ ScreenEvent screenEvent =
 mpInstance?.logScreenEvent(screenEvent);
 ```
 
+#### Automatic Screen Tracking
+
+Attaching `MParticleNavigatorObserver` is required for automatic screen tracking in Flutter. Native SDKs cannot observe Dart routes, so without this observer nothing is logged even when automatic screen logging is enabled.
+
+Each `Route` instance receives an opaque, per-instance `routeKey` (never derived from `hashCode` and free of PII), which is forwarded on `rokt.selectPlacements(...)` calls so placements correlate with the active route.
+
+**Enable in your workspace:** Tracking starts once the workspace's iOS or Android input has **Automatically Log Screen Views** enabled (`Setup → Inputs → Platforms → Advanced Settings`).
+
+**Setup:**
+
+```dart
+import 'package:mparticle_flutter_sdk/mparticle_flutter_sdk.dart';
+
+// MaterialApp
+MaterialApp(
+  navigatorObservers: [MParticleNavigatorObserver()],
+  // ...
+);
+
+// CupertinoApp
+CupertinoApp(
+  navigatorObservers: [MParticleNavigatorObserver()],
+  // ...
+);
+
+// GoRouter
+final router = GoRouter(
+  observers: [MParticleNavigatorObserver()],
+  routes: [
+    // ...
+  ],
+);
+```
+
+Attach a separate `MParticleNavigatorObserver` instance to each nested `Navigator` or GoRouter `ShellRoute(observers: [...])`.
+
+**Unnamed routes are skipped:** `Navigator.push(context, MaterialPageRoute(builder: ...))` logs nothing unless the route has a `RouteSettings.name` or you provide a custom `nameExtractor`. In debug builds, the observer logs a one-time warning when an unnamed `PageRoute` is skipped.
+
+```dart
+// Option 1: set RouteSettings.name on each pushed route
+Navigator.push(
+  context,
+  MaterialPageRoute<void>(
+    settings: const RouteSettings(name: '/product'),
+    builder: (_) => const ProductScreen(),
+  ),
+);
+
+// Option 2: supply a custom nameExtractor
+MParticleNavigatorObserver(
+  nameExtractor: (RouteSettings settings) {
+    final String? name = defaultMParticleScreenNameExtractor(settings);
+    if (name == null || name.isEmpty) {
+      return null;
+    }
+    return name.replaceAll(RegExp(r'[^/@]+@[^/]+'), ':email');
+  },
+);
+```
+
+**GoRouter names:** When a `GoRoute` uses `builder`, GoRouter sets `RouteSettings.name` to the route's `name`, or its `path` pattern when `name` is omitted. If you use `pageBuilder`, pass `name:` explicitly on the returned `Page` or the route will be skipped as unnamed.
+
+**What is sent:**
+- By default, `nameExtractor` reads `RouteSettings.name`, strips query strings and fragments, and replaces numeric and UUID path segments with `:id`.
+- Emails, phone numbers, and other dynamic IDs are **not** masked automatically; provide a custom `nameExtractor` if route names can contain them.
+- `attributesExtractor` is the only way screen attributes are sent.
+- Custom `nameExtractor` and `attributesExtractor` callbacks must not throw. If one throws, the observer logs the error type with `debugPrint`, clears the active route key, and lets navigation continue.
+
+**Manual logging:** Calling `logScreenEvent(...)` manually clears the active route key and turns automatic screen views off for that app version. Native logs one debug warning.
+
+**Platform requirements:**
+- Android: mParticle Android core SDK (`com.mparticle:android-core`) 6.3.0+. `android-rokt-kit` is `compileOnly`; version 6.3.0+ is needed for keyed placement forwarding (older Rokt kits fall back to unkeyed placements).
+- iOS: mParticle Apple SDK 9.11.0+ via Swift Package Manager.
+- CocoaPods (9.7.6) and Flutter Web treat route reporting as a no-op.
+
+**Add-to-app and cached engines:**
+- On Android, a cached engine re-attached to a new `Activity` (or re-attached after configuration changes) re-reports its last active route automatically.
+- On iOS, a pre-warmed engine's first route is cached and replayed when the Flutter view resumes (`AppLifecycleState.resumed` from `FlutterViewController.viewDidAppear`, with one post-frame retry if still pending), or on that engine's next eligible SDK call or navigation once a host view controller is available. There is no background polling timer.
+- Both platforms clear the cached route when the observer clears its active route (unnamed page, or pop/remove/replace to a filtered or null route), on manual `logScreenEvent(...)`, or on opt-out.
+
+**Troubleshooting (nothing is logged):**
+- **Automatically Log Screen Views** is turned off (configuration is cached, so reinstall the app after enabling it).
+- `MParticleNavigatorObserver` is not attached to the `Navigator` or `GoRouter` (or a nested `Navigator` / `ShellRoute`).
+- Routes are unnamed and no custom `nameExtractor` is supplied.
+- A manual `logScreenEvent(...)` call tripped the manual screen-logging latch for the current app version.
+- The iOS app installs mParticle via CocoaPods instead of Swift Package Manager.
+
 ### Commerce Events
 
 To log product commerce events, import `CommerceEvent`, `Product` and `ProductActionType` (optionally `TransactionAttributes`)

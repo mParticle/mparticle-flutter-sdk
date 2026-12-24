@@ -1,5 +1,6 @@
 package com.mparticle.mparticle_flutter_sdk
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.graphics.Typeface
@@ -16,6 +17,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.platform.PlatformViewRegistry
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class RoktBridge(
     messenger: BinaryMessenger,
@@ -32,6 +34,7 @@ internal class RoktBridge(
         registry.registerViewFactory(VIEW_TYPE, layoutFactory)
     }
 
+    @SuppressLint("RestrictedApi")
     override fun selectPlacements(
         call: MethodCall,
         result: MethodChannel.Result,
@@ -72,15 +75,45 @@ internal class RoktBridge(
             attributes?.forEach { (key, value) ->
                 stringAttributes[key] = value?.toString() ?: ""
             }
+            val routeKey: String? = call.argument<String>("routeKey")?.takeIf { it.isNotBlank() }
 
             MParticle.getInstance()?.let { instance ->
-                instance.rokt.selectPlacements(
-                    placementId,
-                    stringAttributes,
-                    placeHolders.takeIf { it.isNotEmpty() },
-                    customFonts.takeIf { it.isNotEmpty() },
-                    config,
-                )
+                val embeddedViews = placeHolders.takeIf { it.isNotEmpty() }
+                val fontTypefaces = customFonts.takeIf { it.isNotEmpty() }
+                if (routeKey != null) {
+                    try {
+                        instance.rokt.selectPlacementsForWrapperRoute(
+                            placementId,
+                            stringAttributes,
+                            embeddedViews,
+                            fontTypefaces,
+                            config,
+                            routeKey,
+                        )
+                    } catch (_: NoSuchMethodError) {
+                        if (loggedLegacyRoktKitFallback.compareAndSet(false, true)) {
+                            Logger.warning(
+                                "Rokt wrapper route correlation requires com.mparticle:android-rokt-kit 6.3.0 or newer; " +
+                                    "falling back to selectPlacements.",
+                            )
+                        }
+                        instance.rokt.selectPlacements(
+                            placementId,
+                            stringAttributes,
+                            embeddedViews,
+                            fontTypefaces,
+                            config,
+                        )
+                    }
+                } else {
+                    instance.rokt.selectPlacements(
+                        placementId,
+                        stringAttributes,
+                        embeddedViews,
+                        fontTypefaces,
+                        config,
+                    )
+                }
                 result.success(true)
             } ?: result.error(TAG, "No mParticle instance exists", null)
         } catch (e: Exception) {
@@ -162,5 +195,6 @@ internal class RoktBridge(
     private companion object {
         private const val TAG = "MparticleFlutterSdkPlugin"
         private const val VIEW_TYPE = "rokt_sdk.rokt.com/rokt_layout"
+        private val loggedLegacyRoktKitFallback = AtomicBoolean(false)
     }
 }

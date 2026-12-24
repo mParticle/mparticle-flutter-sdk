@@ -12,6 +12,9 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
   private static let reportWrapperRouteSelector = NSSelectorFromString(
     "mp_reportWrapperRoute:routeKey:attributes:hostController:"
   )
+  private static let selectPlacementsForWrapperRouteSelector = NSSelectorFromString(
+    "mp_selectPlacements:attributes:embeddedViews:config:onEvent:routeKey:"
+  )
   private static let registrarViewControllerSelector = NSSelectorFromString("viewController")
   private static let sharedApplicationSelector = NSSelectorFromString("sharedApplication")
   private typealias SharedApplicationIMP = @convention(c) (AnyClass, Selector) -> UIApplication?
@@ -23,12 +26,40 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
     NSDictionary?,
     UIViewController
   ) -> Void
+  private typealias SelectPlacementsForWrapperRouteIMP = @convention(c) (
+    AnyObject,
+    Selector,
+    NSString,
+    NSDictionary,
+    NSDictionary,
+    RoktConfig?,
+    @escaping @convention(block) (RoktEvent) -> Void,
+    NSString
+  ) -> Void
+  private struct WrapperRouteArgs {
+    let screenName: String
+    let routeKey: String?
+    let attributes: [String: String]?
+  }
+  private static let wrapperRouteMutatingMethods: Set<String> = [
+    "reportWrapperRoute",
+    "clearWrapperRoute",
+    "replayPendingWrapperRoute",
+    "logScreenEvent",
+    "setOptOut",
+    "setATTStatus",
+    "addGDPRConsentState",
+    "removeGDPRConsentState",
+    "addCCPAConsentState",
+    "removeCCPAConsentState",
+  ]
   private static var loggedUnsupportedWrapperRouteSpi = false
   let roktLayoutFactory: RoktLayoutFactory
   let channel: FlutterMethodChannel
   let registrar: FlutterPluginRegistrar
   private let messenger: FlutterBinaryMessenger
   private let roktEventHandler: RoktEventHandler
+  private var pendingWrapperRoute: WrapperRouteArgs?
 
   init(messenger: FlutterBinaryMessenger, registrar: FlutterPluginRegistrar) {
     self.roktLayoutFactory = RoktLayoutFactory(messenger: messenger)
@@ -80,6 +111,9 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
     if MparticleFlutterSdkPlugin.ROKT_METHODS.contains(call.method) && NSClassFromString("MPKitRokt") == nil {
       result(FlutterError(code: "MparticleFlutterSdkPlugin", message: "Rokt is unavailable. Add the mParticle Rokt kit (mParticle-Rokt) to your iOS app.", details: nil))
       return
+    }
+    if Thread.isMainThread && !Self.wrapperRouteMutatingMethods.contains(call.method) {
+      self.replayPendingWrapperRouteIfReady()
     }
     switch call.method {
     case "isInitialized":
@@ -151,6 +185,7 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
                 }
             }
 
+            self.clearPendingWrapperRouteOnMain()
             MParticle.sharedInstance().logScreenEvent(event)
             result(true)
         } else {
@@ -159,6 +194,20 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
         }
     case "reportWrapperRoute":
         self.reportWrapperRoute(call, result: result)
+    case "clearWrapperRoute":
+        self.runOnMain { [weak self] in
+            self?.clearPendingWrapperRoute()
+            result(true)
+        }
+    case "replayPendingWrapperRoute":
+        self.runOnMain { [weak self] in
+            guard let self = self else {
+                result(true)
+                return
+            }
+            self.replayPendingWrapperRouteIfReady()
+            result(self.pendingWrapperRoute == nil)
+        }
     case "setATTStatus":
         if let callArguments = call.arguments as? [String: Any],
            let rawATTStatus = callArguments["attStatus"] as? NSNumber,
@@ -173,6 +222,9 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
     case "setOptOut":
         if let callArguments = call.arguments as? [String: Any],
            let optOutVal = callArguments["optOutBoolean"] as? Bool {
+            if optOutVal {
+                self.clearPendingWrapperRouteOnMain()
+            }
             MParticle.sharedInstance().optOut = optOutVal
             result(true)
         } else {
@@ -649,9 +701,14 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
             if let typefaces = fontFilePathMap {
                 registerPartnerFonts(typefaces)
             }
+            let instance = MParticle.sharedInstance()
+            let rawRouteKey = callArguments["routeKey"] as? String
+            let routeKey = rawRouteKey.flatMap { key in
+                key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : key
+            }
 
-            MParticle.sharedInstance().rokt.selectPlacements(placementId, attributes: attributes, embeddedViews: placeholders, config: roktConfig) { [weak self] event in
-                guard let self else { return }
+            let onEvent: @convention(block) (RoktEvent) -> Void = { [weak self] event in
+                guard let self = self else { return }
                 if let sizeChangedEvent = event as? RoktEvent.EmbeddedSizeChanged,
                    let placeholderDict = callArguments["placeholders"] as? [Int64: String] {
                     for (key, _) in placeholderDict {
@@ -661,6 +718,30 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
                         platformView.sendUpdatedHeight(height: sizeChangedEvent.updatedHeight)
                     }
                 }
+            }
+            let roktKit = instance.rokt
+            if let routeKey = routeKey,
+               roktKit.responds(to: Self.selectPlacementsForWrapperRouteSelector),
+               let imp = roktKit.method(for: Self.selectPlacementsForWrapperRouteSelector) {
+                let function = unsafeBitCast(imp, to: SelectPlacementsForWrapperRouteIMP.self)
+                function(
+                    roktKit,
+                    Self.selectPlacementsForWrapperRouteSelector,
+                    placementId as NSString,
+                    attributes as NSDictionary,
+                    placeholders as NSDictionary,
+                    roktConfig,
+                    onEvent,
+                    routeKey as NSString
+                )
+            } else {
+                roktKit.selectPlacements(
+                    placementId,
+                    attributes: attributes,
+                    embeddedViews: placeholders,
+                    config: roktConfig,
+                    onEvent: onEvent
+                )
             }
             result(true)
         } else {
@@ -739,14 +820,67 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  private func runOnMain(_ work: @escaping () -> Void) {
+    if Thread.isMainThread {
+      work()
+    } else {
+      DispatchQueue.main.async(execute: work)
+    }
+  }
+
+  private func clearPendingWrapperRouteOnMain() {
+    runOnMain { [weak self] in
+      self?.clearPendingWrapperRoute()
+    }
+  }
+
+  private func clearPendingWrapperRoute() {
+    pendingWrapperRoute = nil
+  }
+
+  private func replayPendingWrapperRouteIfReady() {
+    guard let route = pendingWrapperRoute else {
+      return
+    }
+    let instance = MParticle.sharedInstance()
+    if instance.optOut {
+      clearPendingWrapperRoute()
+      return
+    }
+    guard instance.responds(to: Self.reportWrapperRouteSelector),
+          let imp = instance.method(for: Self.reportWrapperRouteSelector) else {
+      clearPendingWrapperRoute()
+      return
+    }
+    guard let hostController = resolveHostViewController() else {
+      return
+    }
+    clearPendingWrapperRoute()
+    let function = unsafeBitCast(imp, to: ReportWrapperRouteIMP.self)
+    function(
+      instance,
+      Self.reportWrapperRouteSelector,
+      route.screenName as NSString,
+      route.routeKey as NSString?,
+      route.attributes as NSDictionary?,
+      hostController
+    )
+  }
+
   private func reportWrapperRoute(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard let callArguments = call.arguments as? [String: Any],
           let screenName = callArguments["screenName"] as? String,
           !screenName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-      result(false)
+      runOnMain { [weak self] in
+        self?.clearPendingWrapperRoute()
+        result(false)
+      }
       return
     }
-    let routeKey = callArguments["routeKey"] as? String
+    let rawRouteKey = callArguments["routeKey"] as? String
+    let routeKey = rawRouteKey.flatMap { key in
+      key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : key
+    }
     let rawAttributes = callArguments["attributes"] as? [String: Any]
     let sanitizedAttributes: [String: String]? = rawAttributes.flatMap { attrs in
       var filtered: [String: String] = [:]
@@ -757,38 +891,49 @@ public class MparticleFlutterSdkPlugin: NSObject, FlutterPlugin {
       }
       return filtered.isEmpty ? nil : filtered
     }
+    let route = WrapperRouteArgs(
+      screenName: screenName,
+      routeKey: routeKey,
+      attributes: sanitizedAttributes
+    )
 
-    let invokeOnMain = {
-      guard let hostController = self.resolveHostViewController() else {
+    runOnMain { [weak self] in
+      guard let self = self else {
         result(false)
         return
       }
       let instance = MParticle.sharedInstance()
+      if instance.optOut {
+        self.clearPendingWrapperRoute()
+        result(false)
+        return
+      }
       guard instance.responds(to: Self.reportWrapperRouteSelector),
             let imp = instance.method(for: Self.reportWrapperRouteSelector) else {
         if !Self.loggedUnsupportedWrapperRouteSpi {
           Self.loggedUnsupportedWrapperRouteSpi = true
           NSLog("[mParticle] Automatic wrapper screen tracking requires mParticle Apple SDK 9.11.0 or later via Swift Package Manager; ignoring reportWrapperRoute.")
         }
+        self.clearPendingWrapperRoute()
         result(false)
         return
       }
+      guard let hostController = self.resolveHostViewController() else {
+        self.pendingWrapperRoute = route
+        result(true)
+        return
+      }
+      self.clearPendingWrapperRoute()
       let function = unsafeBitCast(imp, to: ReportWrapperRouteIMP.self)
       function(
         instance,
         Self.reportWrapperRouteSelector,
-        screenName as NSString,
-        routeKey as NSString?,
-        sanitizedAttributes as NSDictionary?,
+        route.screenName as NSString,
+        route.routeKey as NSString?,
+        route.attributes as NSDictionary?,
         hostController
       )
       result(true)
-    }
-
-    if Thread.isMainThread {
-      invokeOnMain()
-    } else {
-      DispatchQueue.main.async(execute: invokeOnMain)
     }
   }
 
