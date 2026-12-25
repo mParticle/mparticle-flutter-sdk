@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `MParticleGoRouterListener` to track GoRouter tab switches, `context.replace`, in-place path parameter changes, and returns to shell routes without adding a `go_router` dependency
 - Add `MParticleNavigatorObserver` for automatic screen tracking and `Rokt.selectPlacements` route correlation across Dart, Android, iOS, and Web (no-op)
 
 ### Changed

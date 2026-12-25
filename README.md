@@ -436,7 +436,7 @@ mpInstance?.logScreenEvent(screenEvent);
 
 #### Automatic Screen Tracking
 
-Attaching `MParticleNavigatorObserver` is required for automatic screen tracking in Flutter. Native SDKs cannot observe Dart routes, so without this observer nothing is logged even when automatic screen logging is enabled.
+Attaching `MParticleNavigatorObserver` (or `MParticleGoRouterListener` for GoRouter) is required for automatic screen tracking in Flutter. Native SDKs cannot observe Dart routes, so without one nothing is logged even when automatic screen logging is enabled.
 
 Each `Route` instance receives an opaque, per-instance `routeKey` (never derived from `hashCode` and free of PII), which is forwarded on `rokt.selectPlacements(...)` calls so placements correlate with the active route.
 
@@ -466,9 +466,30 @@ final router = GoRouter(
     // ...
   ],
 );
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Create in main() before runApp() or in your root widget's initState();
+  // an unread top-level final is lazy in Dart and never runs.
+  // Hold the returned listener if you need to call dispose() later.
+  MParticleGoRouterListener(
+    routerDelegate: router.routerDelegate,
+    name: () => router.state.fullPath,
+    visit: () => (router.state.pageKey, router.state.matchedLocation),
+  );
+  runApp(const MyApp());
+}
 ```
 
 Attach a separate `MParticleNavigatorObserver` instance to each nested `Navigator` or GoRouter `ShellRoute(observers: [...])`.
+
+**GoRouter helper:** `MParticleGoRouterListener` observes `router.routerDelegate` without adding a `go_router` dependency. It tracks `StatefulShellRoute.indexedStack` tab switches, `context.replace`, in-place path parameter changes (`context.go('/product/42')` to `/product/43`), and returning to a shell route after closing a full-screen GoRouter page.
+- Pass `name: () => router.state.fullPath` so the route pattern (for example `/product/:id`) is logged directly with no masking applied.
+- Pass `visit: () => (router.state.pageKey, router.state.matchedLocation)` so pushing the same route twice and changing path parameters directly each log a new visit, while `refresh` and query-only updates with unchanged values do not.
+- Pass `shouldTrack` returning `false` for GoRouter dialog or sheet `Page` routes pushed over the current tracked page so they are skipped without clearing or replacing the underlying page's key (and closing the overlay does not re-log the page underneath). Returning `false` should only be used when the previous tracked page remains beneath the overlay; if `shouldTrack` throws, the previous native route is cleared. Returning `null` or a blank string from `name` still clears the previous native route.
+- While a listener is active, `MParticleNavigatorObserver` skips routes whose `RouteSettings` is a `Page` so GoRouter pages are reported once. Imperative `Navigator.push` routes are still reported by the observer, and closing one back to a `Page` route re-reports the active GoRouter page. Open pages with `context.push` when you use GoRouter (an imperative `Navigator.push` left open inside a tab is logged as the tab after switching tabs or returning from a GoRouter page). Avoid combining `MParticleGoRouterListener` with a separate non-GoRouter `Navigator(pages: ...)` that relies on `MParticleNavigatorObserver`.
+- If `name` or `visit` throws (for example `router.state` before the first route or on an unknown URL), or `name` returns `null` or a blank string, no page view is logged, the previous native route is cleared, and a unique opaque key is sent on subsequent placements.
+- Call `dispose()` when tearing down the router to remove the listener and clear its active route key if it is still current.
 
 **Unnamed routes are skipped:** `Navigator.push(context, MaterialPageRoute(builder: ...))` logs nothing unless the route has a `RouteSettings.name` or you provide a custom `nameExtractor`. In debug builds, the observer logs a one-time warning when an unnamed `PageRoute` is skipped.
 
@@ -494,7 +515,7 @@ MParticleNavigatorObserver(
 );
 ```
 
-**GoRouter names:** When a `GoRoute` uses `builder`, GoRouter sets `RouteSettings.name` to the route's `name`, or its `path` pattern when `name` is omitted. If you use `pageBuilder`, pass `name:` explicitly on the returned `Page` or the route will be skipped as unnamed.
+**GoRouter names:** When a `GoRoute` uses `builder`, GoRouter sets `RouteSettings.name` to the route's `name`, or its `path` pattern when `name` is omitted. With `MParticleNavigatorObserver` alone, if you use `pageBuilder`, pass `name:` explicitly on the returned `Page` or the route will be skipped as unnamed. When using `MParticleGoRouterListener`, a nonblank `name` callback result (such as `router.state.fullPath`) is sufficient.
 
 **What is sent:**
 - By default, `nameExtractor` reads `RouteSettings.name`, strips query strings and fragments, and replaces numeric and UUID path segments with `:id`.
@@ -516,7 +537,7 @@ MParticleNavigatorObserver(
 
 **Troubleshooting (nothing is logged):**
 - **Automatically Log Screen Views** is turned off (configuration is cached, so reinstall the app after enabling it).
-- `MParticleNavigatorObserver` is not attached to the `Navigator` or `GoRouter` (or a nested `Navigator` / `ShellRoute`).
+- Neither `MParticleNavigatorObserver` nor `MParticleGoRouterListener` is attached to the `Navigator` or `GoRouter` (or a nested `Navigator` / `ShellRoute`).
 - Routes are unnamed and no custom `nameExtractor` is supplied.
 - A manual `logScreenEvent(...)` call tripped the manual screen-logging latch for the current app version.
 - The iOS app installs mParticle via CocoaPods instead of Swift Package Manager.

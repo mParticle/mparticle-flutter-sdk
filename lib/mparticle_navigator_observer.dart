@@ -110,12 +110,14 @@ class MParticleNavigatorObserver extends NavigatorObserver {
     return buffer.toString();
   }
 
+  static String _nextRouteKey() => 'r-$_instancePrefix-${++_nextRouteSequence}';
+
   static String _routeKeyFor(Route<dynamic> route) {
     final String? existing = _routeKeys[route];
     if (existing != null) {
       return existing;
     }
-    final String created = 'r-$_instancePrefix-${++_nextRouteSequence}';
+    final String created = _nextRouteKey();
     _routeKeys[route] = created;
     return created;
   }
@@ -123,6 +125,14 @@ class MParticleNavigatorObserver extends NavigatorObserver {
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     super.didPush(route, previousRoute);
+    if (MParticleGoRouterListener._owns(route)) {
+      if (navigator == null ||
+          route.isCurrent ||
+          !_hasTrackedCurrentAbove(previousRoute)) {
+        _setCurrentRoute(route);
+      }
+      return;
+    }
     if (!routeFilter(route)) {
       return;
     }
@@ -161,6 +171,17 @@ class MParticleNavigatorObserver extends NavigatorObserver {
         current == null ||
         identical(oldRoute, current) ||
         (newRoute != null && routeFilter(newRoute) && newRoute.isCurrent);
+    if (MParticleGoRouterListener._owns(newRoute)) {
+      if (replacesActive) {
+        _setCurrentRoute(newRoute);
+        if (oldRoute != null &&
+            oldRoute.settings is! Page &&
+            identical(oldRoute, current)) {
+          MParticleGoRouterListener._active!._reReportIfNotActive();
+        }
+      }
+      return;
+    }
     if (!replacesActive) {
       return;
     }
@@ -186,6 +207,17 @@ class MParticleNavigatorObserver extends NavigatorObserver {
 
   void _handlePopOrRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
     if (!identical(route, _getCurrentRoute())) {
+      return;
+    }
+    if (MParticleGoRouterListener._owns(previousRoute)) {
+      _setCurrentRoute(previousRoute);
+      if (route.settings is! Page) {
+        MParticleGoRouterListener._active!._reReportIfNotActive();
+      }
+      return;
+    }
+    if (previousRoute == null && MParticleGoRouterListener._owns(route)) {
+      _setCurrentRoute(null);
       return;
     }
     if (previousRoute != null && routeFilter(previousRoute)) {
@@ -319,5 +351,132 @@ class MParticleNavigatorObserver extends NavigatorObserver {
         return false;
       }),
     );
+  }
+}
+
+/// Reports GoRouter pages. Pass `router.routerDelegate`,
+/// `() => router.state.fullPath`, and
+/// `() => (router.state.pageKey, router.state.matchedLocation)`.
+///
+/// Pass [shouldTrack] returning `false` for dialog or sheet [Page] routes
+/// pushed over the current tracked page so they are skipped without clearing
+/// the underlying page's active route key.
+///
+/// While a listener is active, [MParticleNavigatorObserver] leaves routes whose
+/// settings are a [Page] to it and reports only imperative `Navigator.push`
+/// routes. Call [dispose] when tearing down the router.
+class MParticleGoRouterListener {
+  MParticleGoRouterListener({
+    required this.routerDelegate,
+    required this.name,
+    required this.visit,
+    this.attributesExtractor,
+    this.shouldTrack,
+  }) {
+    routerDelegate.addListener(_onChange);
+    _active = this;
+    _onChange();
+  }
+
+  final Listenable routerDelegate;
+  final String? Function() name;
+  final Object? Function() visit;
+  final Map<String, String?>? Function()? attributesExtractor;
+  final bool Function()? shouldTrack;
+
+  static MParticleGoRouterListener? _active;
+  static final Object _readFailed = Object();
+  static bool _owns(Route<dynamic>? route) =>
+      _active != null && route?.settings is Page;
+
+  Object? _visit;
+  String? _routeKey;
+  String? _screenName;
+  Map<String, String?>? _attributes;
+
+  void _onChange() {
+    final Object? rawVisit = _tryRead(visit);
+    final bool visitFailed = identical(rawVisit, _readFailed);
+    final Object? current = visitFailed ? null : rawVisit;
+    if (current != null && current == _visit) {
+      return;
+    }
+    if (!visitFailed && shouldTrack != null) {
+      final Object? track = _tryRead(shouldTrack!);
+      if (track == false) {
+        return;
+      }
+      if (identical(track, _readFailed)) {
+        _visit = null;
+        _routeKey = MParticleNavigatorObserver._nextRouteKey();
+        _screenName = null;
+        _attributes = null;
+        _sendCurrent();
+        return;
+      }
+    }
+    _visit = current;
+    _routeKey = MParticleNavigatorObserver._nextRouteKey();
+    final String? screenName = _read(name);
+    _screenName = screenName;
+    final bool hasName = screenName != null && screenName.trim().isNotEmpty;
+    final Map<String, String?>? attrs =
+        (hasName && attributesExtractor != null)
+            ? _read(attributesExtractor!)
+            : null;
+    _attributes = attrs == null ? null : Map<String, String?>.from(attrs);
+    _sendCurrent();
+  }
+
+  void _reReportIfNotActive() {
+    final String? routeKey = _routeKey;
+    if (routeKey == null || MparticleFlutterSdk._activeRouteKey == routeKey) {
+      return;
+    }
+    _sendCurrent();
+  }
+
+  void _sendCurrent() {
+    final String? routeKey = _routeKey;
+    if (routeKey == null) {
+      return;
+    }
+    MparticleFlutterSdk._setActiveRouteKey(routeKey);
+    MparticleFlutterSdk._cancelPendingWrapperRoute();
+    final String? screenName = _screenName;
+    if (screenName == null || screenName.trim().isEmpty) {
+      MParticleNavigatorObserver._sendClearWrapperRoute();
+      return;
+    }
+    MParticleNavigatorObserver._sendReportWrapperRoute(
+      screenName: screenName,
+      routeKey: routeKey,
+      attributes: _attributes,
+    );
+  }
+
+  static Object? _tryRead(Object? Function() callback) {
+    try {
+      return callback();
+    } catch (_) {
+      return _readFailed;
+    }
+  }
+
+  // `router.state` throws before the first route and for an unknown URL.
+  static T? _read<T>(T? Function() callback) {
+    final Object? value = _tryRead(callback);
+    return identical(value, _readFailed) ? null : value as T?;
+  }
+
+  void dispose() {
+    routerDelegate.removeListener(_onChange);
+    if (identical(_active, this)) {
+      _active = null;
+    }
+    if (_routeKey != null && MparticleFlutterSdk._activeRouteKey == _routeKey) {
+      MparticleFlutterSdk._setActiveRouteKey(null);
+      MParticleNavigatorObserver._sendClearWrapperRoute();
+    }
   }
 }
