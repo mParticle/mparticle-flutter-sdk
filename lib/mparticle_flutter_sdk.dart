@@ -67,6 +67,8 @@ class MparticleFlutterSdk {
   static String? _activeRouteKey;
   static Object? _activeRouteOwner;
   static _RememberedRoute? _standaloneRememberedRoute;
+  static final Expando<_RememberedRoute> _latestReportedRoutes =
+      Expando<_RememberedRoute>('mparticle_latest_reported_route');
   static int _activeRouteGeneration = 0;
   static final Map<Object, void Function()> _pendingWrapperRouteActions =
       <Object, void Function()>{};
@@ -320,9 +322,13 @@ class MparticleFlutterSdk {
     if (ownerRoute != null) {
       final _RememberedRoute? existing =
           MParticleNavigatorObserver._rememberedRoutes[ownerRoute];
-      if (existing != null &&
-          existing.screenName == screenName &&
-          _activeRouteKey == existing.routeKey) {
+      final _RememberedRoute? latest = _latestReportedRoutes[ownerRoute];
+      if (<_RememberedRoute?>[existing, latest].any(
+        (_RememberedRoute? r) =>
+            r != null &&
+            r.screenName == screenName &&
+            _activeRouteKey == r.routeKey,
+      )) {
         return false;
       }
       final String routeKey = MParticleNavigatorObserver._nextRouteKey();
@@ -333,6 +339,19 @@ class MparticleFlutterSdk {
         leafRoute: WeakReference<Route<dynamic>>(ownerRoute),
       );
       MParticleNavigatorObserver._rememberedRoutes[ownerRoute] = remembered;
+      _latestReportedRoutes[ownerRoute] = remembered;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final NavigatorState? nav = ownerRoute.navigator;
+        if (MParticleNavigatorObserver._hidden(nav) &&
+            (ModalRoute.of(nav!.context)?.isCurrent ?? true) &&
+            identical(
+              MParticleNavigatorObserver._rememberedRoutes[ownerRoute],
+              _latestReportedRoutes[ownerRoute],
+            )) {
+          MParticleNavigatorObserver._rememberedRoutes[ownerRoute] = existing;
+        }
+      });
+      WidgetsBinding.instance.scheduleFrame();
       _standaloneRememberedRoute = null;
       MParticleNavigatorObserver._updateEnclosingRemembered(
         ownerRoute.navigator,

@@ -129,16 +129,16 @@ class MParticleNavigatorObserver extends NavigatorObserver {
   }
 
   /// Whether this observer's Navigator sits in a covered page or a hidden tab.
-  bool get _isHidden {
-    final NavigatorState? nav = navigator;
-    return nav != null &&
-        nav.mounted &&
-        // An app's root Navigator is never a tab or a covered page.
-        nav.context.findAncestorStateOfType<NavigatorState>() != null &&
-        // ignore: deprecated_member_use, the replacements need Flutter 3.35
-        !(TickerMode.getNotifier(nav.context).value &&
-            Visibility.of(nav.context));
-  }
+  bool get _isHidden => _hidden(navigator);
+
+  static bool _hidden(NavigatorState? nav) =>
+      nav != null &&
+      nav.mounted &&
+      // An app's root Navigator is never a tab or a covered page.
+      nav.context.findAncestorStateOfType<NavigatorState>() != null &&
+      // ignore: deprecated_member_use, the replacements need Flutter 3.35
+      !(TickerMode.getNotifier(nav.context).value &&
+          Visibility.of(nav.context));
 
   WeakReference<Route<dynamic>>? _fallbackCurrentRoute;
 

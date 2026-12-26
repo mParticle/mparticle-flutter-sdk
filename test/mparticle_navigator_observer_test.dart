@@ -3567,6 +3567,654 @@ void main() {
       expect(calls.last.method, 'roktSelectPlacements');
       expect(_argsOf(calls.last)['routeKey'], homeKey);
     });
+
+    testWidgets(
+        'manual reportRoute on tab switch does not relabel hidden tab route',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> tab1Key = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> tab2Key = GlobalKey<NavigatorState>();
+      final ValueNotifier<int> tabIndex = ValueNotifier<int>(0);
+      addTearDown(tabIndex.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          onGenerateRoute: (RouteSettings _) => MaterialPageRoute<void>(
+            settings: const RouteSettings(name: null),
+            builder: (_) => ValueListenableBuilder<int>(
+              valueListenable: tabIndex,
+              builder: (BuildContext _, int index, Widget? __) => IndexedStack(
+                index: index,
+                children: <Widget>[
+                  Navigator(
+                    key: tab1Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-1'),
+                        builder: (_) => const Text('tab-1'),
+                      ),
+                    ],
+                  ),
+                  Navigator(
+                    key: tab2Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-2'),
+                        builder: (_) => const Text('tab-2'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final List<MethodCall> launchReports = _reportCalls(calls);
+      expect(
+        launchReports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-1'],
+      );
+      final String tab1RouteKey =
+          _argsOf(launchReports.single)['routeKey'] as String;
+
+      // Switch to tab 2 and report '/tab-2' in the same handler.
+      tabIndex.value = 1;
+      expect(await mp.reportRoute('/tab-2'), isTrue);
+      await tester.pumpAndSettle();
+
+      // Repeating the active tab report after the rollback still deduplicates.
+      expect(await mp.reportRoute('/tab-2'), isFalse);
+
+      // Open and close a page in tab 2.
+      unawaited(
+        tab2Key.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/tab-2-details'),
+            builder: (_) => const Text('tab-2-details'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      tab2Key.currentState!.pop();
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-tab-2');
+
+      final List<MethodCall> tab2Reports = _reportCalls(calls);
+      expect(
+        tab2Reports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-2'],
+      );
+      final String tab2RouteKey =
+          _argsOf(tab2Reports.single)['routeKey'] as String;
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], tab2RouteKey);
+      expect(tab2RouteKey, isNot(tab1RouteKey));
+
+      // Switch back to tab 1 and report '/tab-1' in the same handler.
+      tabIndex.value = 0;
+      expect(await mp.reportRoute('/tab-1'), isTrue);
+      await tester.pumpAndSettle();
+
+      // Open and close a page in tab 1.
+      unawaited(
+        tab1Key.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/tab-1-details'),
+            builder: (_) => const Text('tab-1-details'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      tab1Key.currentState!.pop();
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-tab-1');
+
+      final List<MethodCall> tab1Reports = _reportCalls(calls);
+      expect(
+        tab1Reports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-1'],
+      );
+      expect(_argsOf(tab1Reports.single)['routeKey'], tab1RouteKey);
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], tab1RouteKey);
+
+      // Switch to tab 2 again and confirm its remembered route was restored.
+      tabIndex.value = 1;
+      expect(await mp.reportRoute('/tab-2'), isTrue);
+      await tester.pumpAndSettle();
+
+      unawaited(
+        tab2Key.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/tab-2-more'),
+            builder: (_) => const Text('tab-2-more'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      tab2Key.currentState!.pop();
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-tab-2-again');
+
+      final List<MethodCall> tab2AgainReports = _reportCalls(calls);
+      expect(
+        tab2AgainReports
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/tab-2'],
+      );
+      expect(_argsOf(tab2AgainReports.single)['routeKey'], tab2RouteKey);
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], tab2RouteKey);
+    });
+
+    testWidgets(
+        'two manual reportRoute calls before a frame restore pre-batch tab '
+        'route', (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> tab1Key = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> tab2Key = GlobalKey<NavigatorState>();
+      final ValueNotifier<int> tabIndex = ValueNotifier<int>(0);
+      addTearDown(tabIndex.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          onGenerateRoute: (RouteSettings _) => MaterialPageRoute<void>(
+            settings: const RouteSettings(name: null),
+            builder: (_) => ValueListenableBuilder<int>(
+              valueListenable: tabIndex,
+              builder: (BuildContext _, int index, Widget? __) => IndexedStack(
+                index: index,
+                children: <Widget>[
+                  Navigator(
+                    key: tab1Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-1'),
+                        builder: (_) => const Text('tab-1'),
+                      ),
+                    ],
+                  ),
+                  Navigator(
+                    key: tab2Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-2'),
+                        builder: (_) => const Text('tab-2'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final List<MethodCall> launchReports = _reportCalls(calls);
+      expect(
+        launchReports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-1'],
+      );
+      final String tab1RouteKey =
+          _argsOf(launchReports.single)['routeKey'] as String;
+
+      // Switch to tab 2 and send two distinct reports before the frame runs.
+      tabIndex.value = 1;
+      expect(await mp.reportRoute('/tab-2-first'), isTrue);
+      expect(await mp.reportRoute('/tab-2-second'), isTrue);
+      await tester.pumpAndSettle();
+
+      // The final report in the batch stays active for deduplication.
+      expect(await mp.reportRoute('/tab-2-second'), isFalse);
+
+      // Popping a page in tab 1 restores tab 1's pre-batch route, not
+      // '/tab-2-first'.
+      tabIndex.value = 0;
+      unawaited(
+        tab1Key.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/tab-1-details'),
+            builder: (_) => const Text('tab-1-details'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      tab1Key.currentState!.pop();
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-tab-1');
+
+      final List<MethodCall> tab1Reports = _reportCalls(calls);
+      expect(
+        tab1Reports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-1'],
+      );
+      expect(_argsOf(tab1Reports.single)['routeKey'], tab1RouteKey);
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], tab1RouteKey);
+
+      // A visible report is kept so the next batch snapshots the updated entry.
+      calls.clear();
+      expect(await mp.reportRoute('/tab-1-custom'), isTrue);
+      await tester.pumpAndSettle();
+
+      final List<MethodCall> customReports = _reportCalls(calls);
+      expect(
+        customReports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-1-custom'],
+      );
+      final String customKey =
+          _argsOf(customReports.single)['routeKey'] as String;
+      expect(customKey, isNot(tab1RouteKey));
+
+      // Switch again with two reports before the frame.
+      tabIndex.value = 1;
+      expect(await mp.reportRoute('/tab-2-a'), isTrue);
+      expect(await mp.reportRoute('/tab-2-b'), isTrue);
+      await tester.pumpAndSettle();
+
+      tabIndex.value = 0;
+      unawaited(
+        tab1Key.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/tab-1-more'),
+            builder: (_) => const Text('tab-1-more'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      tab1Key.currentState!.pop();
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-tab-1-custom');
+
+      final List<MethodCall> customPopReports = _reportCalls(calls);
+      expect(
+        customPopReports
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/tab-1-custom'],
+      );
+      expect(_argsOf(customPopReports.single)['routeKey'], customKey);
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], customKey);
+    });
+
+    testWidgets(
+        'manual reportRoute deduplicates after full-screen page opens and '
+        'closes over a tab', (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> tab1Key = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> tab2Key = GlobalKey<NavigatorState>();
+      final ValueNotifier<int> tabIndex = ValueNotifier<int>(0);
+      addTearDown(tabIndex.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          onGenerateRoute: (RouteSettings _) => MaterialPageRoute<void>(
+            settings: const RouteSettings(name: null),
+            builder: (_) => ValueListenableBuilder<int>(
+              valueListenable: tabIndex,
+              builder: (BuildContext _, int index, Widget? __) => IndexedStack(
+                index: index,
+                children: <Widget>[
+                  Navigator(
+                    key: tab1Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-1'),
+                        builder: (_) => const Text('tab-1'),
+                      ),
+                    ],
+                  ),
+                  Navigator(
+                    key: tab2Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-2'),
+                        builder: (_) => const Text('tab-2'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      // Switch to tab 2 and report '/tab-2' in the same handler.
+      tabIndex.value = 1;
+      expect(await mp.reportRoute('/tab-2'), isTrue);
+      await tester.pumpAndSettle();
+
+      final List<MethodCall> tab2Reports = _reportCalls(calls);
+      expect(
+        tab2Reports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-2'],
+      );
+      final String tab2RouteKey =
+          _argsOf(tab2Reports.single)['routeKey'] as String;
+
+      // Open a full-screen page over the tabs and close it.
+      unawaited(
+        rootKey.currentState!.push(
+          MaterialPageRoute<void>(
+            fullscreenDialog: true,
+            settings: const RouteSettings(name: '/full-screen'),
+            builder: (_) => const Text('full-screen'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      final List<MethodCall> popReports = _reportCalls(calls);
+      expect(
+        popReports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-2'],
+      );
+      expect(_argsOf(popReports.single)['routeKey'], tab2RouteKey);
+
+      // Reporting the same tab name again after closing the full-screen page
+      // must not log a second view.
+      calls.clear();
+      expect(await mp.reportRoute('/tab-2'), isFalse);
+      await tester.pumpAndSettle();
+      expect(_reportCalls(calls), isEmpty);
+
+      unawaited(
+        rootKey.currentState!.push(
+          MaterialPageRoute<void>(
+            fullscreenDialog: true,
+            settings: const RouteSettings(name: '/full-screen-2'),
+            builder: (_) => const Text('full-screen-2'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(await mp.reportRoute('/full-screen-custom'), isTrue);
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      final List<MethodCall> pop2Reports = _reportCalls(calls);
+      expect(
+        pop2Reports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-2'],
+      );
+      expect(_argsOf(pop2Reports.single)['routeKey'], tab2RouteKey);
+
+      calls.clear();
+      expect(await mp.reportRoute('/tab-2'), isFalse);
+      await tester.pumpAndSettle();
+      expect(_reportCalls(calls), isEmpty);
+    });
+
+    testWidgets(
+        'manual reportRoute on tab switch rolls back when destination tab '
+        'also reports in the same frame', (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> tab1Key = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> tab2Key = GlobalKey<NavigatorState>();
+      final ValueNotifier<int> tabIndex = ValueNotifier<int>(0);
+      addTearDown(tabIndex.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          onGenerateRoute: (RouteSettings _) => MaterialPageRoute<void>(
+            settings: const RouteSettings(name: null),
+            builder: (_) => ValueListenableBuilder<int>(
+              valueListenable: tabIndex,
+              builder: (BuildContext _, int index, Widget? __) => IndexedStack(
+                index: index,
+                children: <Widget>[
+                  Navigator(
+                    key: tab1Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-1'),
+                        builder: (_) => const Text('tab-1'),
+                      ),
+                    ],
+                  ),
+                  Navigator(
+                    key: tab2Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-2'),
+                        builder: (_) => const Text('tab-2'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final List<MethodCall> launchReports = _reportCalls(calls);
+      expect(
+        launchReports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-1'],
+      );
+      final String tab1RouteKey =
+          _argsOf(launchReports.single)['routeKey'] as String;
+
+      // Switch to tab 2, report '/tab-2' on tab 1's outgoing route, then push
+      // and report a page in tab 2 before the frame runs.
+      tabIndex.value = 1;
+      expect(await mp.reportRoute('/tab-2'), isTrue);
+      unawaited(
+        tab2Key.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/tab-2-details'),
+            builder: (_) => const Text('tab-2-details'),
+          ),
+        ),
+      );
+      expect(await mp.reportRoute('/tab-2-custom'), isTrue);
+      await tester.pumpAndSettle();
+
+      // Popping a page in tab 1 restores tab 1's own route, not '/tab-2'.
+      tabIndex.value = 0;
+      unawaited(
+        tab1Key.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/tab-1-details'),
+            builder: (_) => const Text('tab-1-details'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      tab1Key.currentState!.pop();
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-tab-1');
+
+      final List<MethodCall> tab1Reports = _reportCalls(calls);
+      expect(
+        tab1Reports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-1'],
+      );
+      expect(_argsOf(tab1Reports.single)['routeKey'], tab1RouteKey);
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], tab1RouteKey);
+    });
+
+    testWidgets(
+        'manual reportRoute on visible tab is kept when a zero-duration route '
+        'covers the tab host in the same tap', (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> tab1Key = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> tab2Key = GlobalKey<NavigatorState>();
+      final ValueNotifier<int> tabIndex = ValueNotifier<int>(0);
+      addTearDown(tabIndex.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          onGenerateRoute: (RouteSettings _) => MaterialPageRoute<void>(
+            settings: const RouteSettings(name: null),
+            builder: (_) => ValueListenableBuilder<int>(
+              valueListenable: tabIndex,
+              builder: (BuildContext _, int index, Widget? __) => IndexedStack(
+                index: index,
+                children: <Widget>[
+                  Navigator(
+                    key: tab1Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-1'),
+                        builder: (_) => const Text('tab-1'),
+                      ),
+                    ],
+                  ),
+                  Navigator(
+                    key: tab2Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-2'),
+                        builder: (_) => const Text('tab-2'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      expect(await mp.reportRoute('/tab-1-filtered'), isTrue);
+      unawaited(
+        rootKey.currentState!.push(
+          PageRouteBuilder<void>(
+            transitionDuration: Duration.zero,
+            reverseTransitionDuration: Duration.zero,
+            settings: const RouteSettings(name: '/instant-cover'),
+            pageBuilder: (BuildContext _, Animation<double> __,
+                    Animation<double> ___) =>
+                const Text('instant-cover'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final List<MethodCall> filteredReports = _reportCalls(calls)
+          .where(
+            (MethodCall c) => _argsOf(c)['screenName'] == '/tab-1-filtered',
+          )
+          .toList();
+      expect(filteredReports, hasLength(1));
+      final String filteredKey =
+          _argsOf(filteredReports.single)['routeKey'] as String;
+
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      unawaited(
+        tab1Key.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/tab-1-details'),
+            builder: (_) => const Text('tab-1-details'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      tab1Key.currentState!.pop();
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-tab-1-filtered');
+
+      final List<MethodCall> popReports = _reportCalls(calls);
+      expect(
+        popReports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-1-filtered'],
+      );
+      expect(_argsOf(popReports.single)['routeKey'], filteredKey);
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], filteredKey);
+    });
   });
 }
 
