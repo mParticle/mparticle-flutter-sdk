@@ -25,7 +25,7 @@ Specifying this dependency adds a line like the following to your package's `pub
 
 ```bash
 dependencies:
-    mparticle_flutter_sdk: ^0.0.1
+    mparticle_flutter_sdk: ^2.3.0
 ```
 
 2.  Import the package into your Dart code:
@@ -107,23 +107,49 @@ class ExampleApplication : Application() {
 }
 ```
 
-Optional: if your team uses a custom CNAME endpoint, configure `NetworkOptions` separately:
+Optional: if your team uses a custom CNAME endpoint, configure `NetworkOptions` separately (when certificate pinning is enabled, which is the default, also supply certificates for the CNAME domain via `DomainMapping` or configure pinning accordingly):
 
 ```java
+import com.mparticle.networking.DomainMapping;
 import com.mparticle.networking.NetworkOptions;
 
 MParticleOptions options = MParticleOptions.builder(this)
-    .credentials("REPLACE ME WITH KEY","REPLACE ME WITH SECRET")
-    .networkOptions(NetworkOptions.withNetworkOptions("https://rkt.example.com"))
+    .credentials("REPLACE ME WITH KEY", "REPLACE ME WITH SECRET")
+    .networkOptions(
+        NetworkOptions.builder()
+            .setCustomBaseURL("https://rkt.example.com")
+            // Supply your CNAME host's certificate when pinning is enabled (default).
+            // Certificates from all DomainMapping entries join the shared pinned keystore.
+            // Use .setPinningDisabledInDevelopment(true) only for dev; it keeps pinning on in production.
+            .addDomainMapping(
+                DomainMapping.configMapping("rkt.example.com")
+                    .addCertificate("REPLACE_ME_ALIAS", "REPLACE_ME_PEM_CERT")
+                    .build()
+            )
+            .build()
+    )
     .build();
 ```
 
 ```kotlin
+import com.mparticle.networking.DomainMapping
 import com.mparticle.networking.NetworkOptions
 
 val options = MParticleOptions.builder(this)
     .credentials("REPLACE ME WITH KEY", "REPLACE ME WITH SECRET")
-    .networkOptions(NetworkOptions.withNetworkOptions("https://rkt.example.com"))
+    .networkOptions(
+        NetworkOptions.builder()
+            .setCustomBaseURL("https://rkt.example.com")
+            // Supply your CNAME host's certificate when pinning is enabled (default).
+            // Certificates from all DomainMapping entries join the shared pinned keystore.
+            // Use .setPinningDisabledInDevelopment(true) only for dev; it keeps pinning on in production.
+            .addDomainMapping(
+                DomainMapping.configMapping("rkt.example.com")
+                    .addCertificate("REPLACE_ME_ALIAS", "REPLACE_ME_PEM_CERT")
+                    .build()
+            )
+            .build()
+    )
     .build()
 ```
 
@@ -228,22 +254,17 @@ func application(_ application: UIApplication, didFinishLaunchingWithOptions lau
 
 #### Objective-C Example
 
-For apps supporting iOS 8 and above, Apple recommends using the import syntax for **modules** or **semantic import**. However, if you prefer the traditional CocoaPods and static libraries delivery mechanism, that is fully supported as well.
-
-If you are using mParticle as a framework, your import statement will be as follows:
+Import the SDK headers:
 
 ```objective-c
-@import mParticle_Apple_SDK;                // Apple recommended syntax, but requires "Enable Modules (C and Objective-C)" in pbxproj
-#import <mParticle_Apple_SDK/mParticle.h>   // Works when modules are not enabled
-
+#if defined(__has_include) && __has_include(<mParticle_Apple_SDK_ObjC/mParticle.h>)
+    #import <mParticle_Apple_SDK_ObjC/mParticle.h>
+#else
+    #import "mParticle.h"
+#endif
 ```
 
-Otherwise, for CocoaPods without `use_frameworks!`, you can use either of these statements:
-
-```objective-c
-#import <mParticle-Apple-SDK/mParticle.h>
-#import "mParticle.h"
-```
+Apple SDK 9 moved the Objective-C headers into the `mParticle_Apple_SDK_ObjC` module. The umbrella `mParticle-Apple-SDK` package ships no `mParticle.h`.
 
 Next, you'll need to start the SDK:
 
@@ -261,9 +282,13 @@ Next, you'll need to start the SDK:
     mParticleOptions.onIdentifyComplete = ^(MPIdentityApiResult * _Nullable apiResult, NSError * _Nullable error) {
         NSLog(@"Identify complete. userId = %@ error = %@", apiResult.user.userId, error);
     };
-    mParticleOptions.onAttributionComplete(MPAttributionResult * _Nullable attributionResult, NSError * _Nullable error) {
-        NSLog(@"Attribution Complete. attributionResults = %@", attributionResult.linkInfo)
-    }
+    mParticleOptions.onAttributionComplete = ^(MPAttributionResult * _Nullable attributionResult, NSError * _Nullable error) {
+        if (error) {
+            NSLog(@"Attribution failed: domain = %@ code = %ld", error.domain, (long)error.code);
+            return;
+        }
+        NSLog(@"Attribution complete.");
+    };
     
     [[MParticle sharedInstance] startWithOptions:mParticleOptions];
     
@@ -481,9 +506,9 @@ void main() {
 }
 ```
 
-Attach a separate `MParticleNavigatorObserver` instance to each nested `Navigator` or GoRouter `ShellRoute(observers: [...])`. Leave the container route of a nested `Navigator` unnamed, or opening it logs an extra page view; returning from a route pushed over the container re-reports the last page shown inside the nested `Navigator`.
+Attach a separate `MParticleNavigatorObserver` instance to each nested `Navigator`, GoRouter `ShellRoute(observers: [...])`, or `StatefulShellBranch(observers: [...])`. Leave the container route of a nested `Navigator` unnamed, or opening it logs an extra page view; returning from a route pushed over the container re-reports the last page shown inside the nested `Navigator`.
 
-**Widget tabs (`reportRoute`):** For tabs that swap widgets (such as `BottomNavigationBar`), call `mpInstance?.reportRoute(screenName, attributes: ...)` without tripping the manual `logScreenEvent` latch. Leave the tab container's route unnamed, or opening it logs an extra page view. With `MaterialApp(home: Tabs())`, Flutter always names that route `/`, so the app logs an extra page view called `/` at launch; return `null` for `/` from `nameExtractor` to skip it.
+**Widget tabs (`reportRoute`):** `MParticleNavigatorObserver` does not observe tabs that swap widgets (such as `BottomNavigationBar`). Call `mpInstance?.reportRoute(screenName, attributes: ...)` instead of `logScreenEvent`, which turns automatic tracking off. Leave the tab container's route unnamed, or opening it logs an extra page view. With `MaterialApp(home: Tabs())`, Flutter always names that route `/`, so the app logs an extra page view called `/` at launch; return `null` for `/` from `nameExtractor` to skip it.
 - `reportRoute` ignores repeated calls with the same `screenName` on the same page.
 - When a route opened over the tabs closes, the last reported tab name and attributes are reported again instead of the container route.
 - `reportRoute` also works for tabs inside a GoRouter page.
@@ -496,7 +521,7 @@ mpInstance?.reportRoute(
 );
 ```
 
-**GoRouter helper:** `MParticleGoRouterListener` observes `router.routerDelegate` without adding a `go_router` dependency. It tracks `StatefulShellRoute.indexedStack` tab switches, `context.replace`, in-place path parameter changes (`context.go('/product/42')` to `/product/43`), and returning to a shell route after closing a full-screen GoRouter page.
+**GoRouter helper:** `MParticleNavigatorObserver` alone does not track `StatefulShellRoute.indexedStack` tab switches after a tab's first visit, returning to GoRouter tabs or a `ShellRoute` after closing a full-screen GoRouter page, `context.replace`, or in-place path parameter changes (`context.go('/product/42')` to `/product/43`). `MParticleGoRouterListener` observes `router.routerDelegate` without adding a `go_router` dependency and covers all four cases.
 - Only one listener is active at a time; creating a new `MParticleGoRouterListener` detaches the previous one so pages are not logged twice.
 - Pass `name: () => router.state.fullPath` so the route pattern (for example `/product/:id`) is logged directly with no masking applied.
 - Pass `visit: () => (router.state.pageKey, router.state.matchedLocation)` so pushing the same route twice and changing path parameters directly each log a new visit, while `refresh` and query-only updates with unchanged values do not.
@@ -505,7 +530,7 @@ mpInstance?.reportRoute(
 - If `name` or `visit` throws (for example `router.state` before the first route or on an unknown URL), or `name` returns `null` or a blank string (when no tab was recorded for that visit with `reportRoute`), no page view is logged, the previous native route is cleared, and a unique opaque key is sent on subsequent placements.
 - Call `dispose()` when tearing down the router to remove the listener and clear its active route key if it is still current.
 
-**Unnamed routes are skipped:** `Navigator.push(context, MaterialPageRoute(builder: ...))` logs nothing unless the route has a `RouteSettings.name` or you provide a custom `nameExtractor`. In debug builds, the observer logs a one-time warning when an unnamed `PageRoute` is skipped.
+**Unnamed routes are skipped:** `Navigator.push(context, MaterialPageRoute(builder: ...))` logs nothing unless the route has a `RouteSettings.name` or a custom `nameExtractor` returns a non-blank name (for example from `RouteSettings.arguments` or caller state). Because `nameExtractor` receives only `RouteSettings` — not the `Route` or widget — it cannot determine which unnamed route was pushed on its own. In debug builds, the observer logs a one-time warning when an unnamed `PageRoute` is skipped.
 
 ```dart
 // Option 1: set RouteSettings.name on each pushed route
