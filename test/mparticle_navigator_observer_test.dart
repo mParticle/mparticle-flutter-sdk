@@ -13,7 +13,9 @@ Route<void> _pageRoute(String? name) => MaterialPageRoute<void>(
     );
 
 class _FakePopupRoute extends PopupRoute<void> {
-  _FakePopupRoute({super.settings});
+  _FakePopupRoute({super.settings, this.child});
+
+  final Widget? child;
 
   @override
   Color? get barrierColor => null;
@@ -30,7 +32,7 @@ class _FakePopupRoute extends PopupRoute<void> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) =>
-      const SizedBox.shrink();
+      child ?? const SizedBox.shrink();
 
   @override
   Duration get transitionDuration => Duration.zero;
@@ -3004,6 +3006,566 @@ void main() {
       expect(_argsOf(_reportCalls(calls).last)['routeKey'], productKey);
       expect(calls.last.method, 'roktSelectPlacements');
       expect(_argsOf(calls.last)['routeKey'], productKey);
+    });
+
+    testWidgets(
+        'hidden home page nested Navigator does not overwrite deep-link route at launch',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> nestedKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          initialRoute: '/product',
+          routes: <String, WidgetBuilder>{
+            '/': (_) => Navigator(
+                  key: nestedKey,
+                  observers: <NavigatorObserver>[MParticleNavigatorObserver()],
+                  onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                      <Route<dynamic>>[
+                    MaterialPageRoute<void>(
+                      settings: const RouteSettings(name: '/home-tab'),
+                      builder: (_) => const Text('home-tab'),
+                    ),
+                  ],
+                ),
+            '/product': (_) => const Text('product'),
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-launch');
+
+      final List<MethodCall> launchReports = _reportCalls(calls);
+      expect(
+        launchReports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/product'],
+      );
+      final String productKey =
+          _argsOf(launchReports.single)['routeKey'] as String;
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], productKey);
+
+      calls.clear();
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-home');
+
+      final List<MethodCall> homeReports = _reportCalls(calls);
+      expect(
+        homeReports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/'],
+      );
+      final String homeKey = _argsOf(homeReports.single)['routeKey'] as String;
+      expect(homeKey, isNot(productKey));
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], homeKey);
+
+      calls.clear();
+      unawaited(
+        nestedKey.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/home-detail'),
+            builder: (_) => const Text('home-detail'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/home-detail'],
+      );
+    });
+
+    testWidgets(
+        'nested Navigator inside popup keeps reporting beneath a second popup',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> nestedKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          home: const Text('home'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      unawaited(
+        rootKey.currentState!.push(
+          _FakePopupRoute(
+            child: Navigator(
+              key: nestedKey,
+              observers: <NavigatorObserver>[MParticleNavigatorObserver()],
+              onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                  <Route<dynamic>>[
+                MaterialPageRoute<void>(
+                  settings: const RouteSettings(name: '/dialog-home'),
+                  builder: (_) => const Text('dialog-home'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      unawaited(rootKey.currentState!.push(_FakePopupRoute()));
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      unawaited(
+        nestedKey.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/dialog-child'),
+            builder: (_) => const Text('dialog-child'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/dialog-child'],
+      );
+    });
+
+    testWidgets(
+        'nested Navigator keeps reporting under observed parent popup',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> nestedKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          home: Navigator(
+            key: nestedKey,
+            observers: <NavigatorObserver>[MParticleNavigatorObserver()],
+            onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                <Route<dynamic>>[
+              MaterialPageRoute<void>(
+                settings: const RouteSettings(name: '/home-tab'),
+                builder: (_) => const Text('home-tab'),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      unawaited(rootKey.currentState!.push(_FakePopupRoute()));
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      unawaited(
+        nestedKey.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/home-under-observed-popup'),
+            builder: (_) => const Text('home-under-observed-popup'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/home-under-observed-popup'],
+      );
+    });
+
+    testWidgets(
+        'hidden unnamed child preserves container manual reportRoute on reveal',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> nestedKey = GlobalKey<NavigatorState>();
+      final ValueNotifier<bool> showNested = ValueNotifier<bool>(false);
+      addTearDown(showNested.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          home: ValueListenableBuilder<bool>(
+            valueListenable: showNested,
+            builder: (BuildContext _, bool visible, Widget? __) => visible
+                ? Navigator(
+                    key: nestedKey,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: null),
+                        builder: (_) => const Text('unnamed-child'),
+                      ),
+                    ],
+                  )
+                : const Text('home'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(await mp.reportRoute('/manual-tab'), isTrue);
+      final String manualKey =
+          _argsOf(_reportCalls(calls).last)['routeKey'] as String;
+
+      unawaited(
+        rootKey.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/product'),
+            builder: (_) => const Text('product'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      showNested.value = true;
+      await tester.pumpAndSettle();
+
+      calls.clear();
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/manual-tab'],
+      );
+      expect(_argsOf(_reportCalls(calls).single)['routeKey'], manualKey);
+    });
+
+    testWidgets(
+        'hidden sibling Navigators under cover log root route on reveal',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+      final ValueNotifier<bool> showSibling = ValueNotifier<bool>(false);
+      addTearDown(showSibling.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          initialRoute: '/product',
+          routes: <String, WidgetBuilder>{
+            '/': (_) => Column(
+                  children: <Widget>[
+                    Expanded(
+                      child: Navigator(
+                        observers: <NavigatorObserver>[
+                          MParticleNavigatorObserver(),
+                        ],
+                        onGenerateInitialRoutes:
+                            (NavigatorState _, String __) => <Route<dynamic>>[
+                          MaterialPageRoute<void>(
+                            settings: const RouteSettings(name: '/first-tab'),
+                            builder: (_) => const Text('first-tab'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: showSibling,
+                      builder: (BuildContext _, bool visible, Widget? __) =>
+                          visible
+                              ? Expanded(
+                                  child: Navigator(
+                                    observers: <NavigatorObserver>[
+                                      MParticleNavigatorObserver(),
+                                    ],
+                                    onGenerateInitialRoutes:
+                                        (NavigatorState _, String __) =>
+                                            <Route<dynamic>>[
+                                      MaterialPageRoute<void>(
+                                        settings:
+                                            const RouteSettings(name: null),
+                                        builder: (_) =>
+                                            const Text('sibling-unnamed'),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
+            '/product': (_) => const Text('product'),
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      showSibling.value = true;
+      await tester.pumpAndSettle();
+
+      calls.clear();
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/'],
+      );
+    });
+
+    testWidgets(
+        'nested Navigator keeps reporting under parent popup when parent has no observer',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> nestedKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          home: Navigator(
+            key: nestedKey,
+            observers: <NavigatorObserver>[MParticleNavigatorObserver()],
+            onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                <Route<dynamic>>[
+              MaterialPageRoute<void>(
+                settings: const RouteSettings(name: '/home-tab'),
+                builder: (_) => const Text('home-tab'),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      unawaited(rootKey.currentState!.push(_FakePopupRoute()));
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      unawaited(
+        nestedKey.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/home-under-popup'),
+            builder: (_) => const Text('home-under-popup'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/home-under-popup'],
+      );
+    });
+
+    testWidgets(
+        'hidden tab Navigator in IndexedStack stays off active route at launch and return',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          onGenerateRoute: (RouteSettings _) => MaterialPageRoute<void>(
+            settings: const RouteSettings(name: null),
+            builder: (_) => IndexedStack(
+              index: 0,
+              children: <Widget>[
+                Navigator(
+                  observers: <NavigatorObserver>[MParticleNavigatorObserver()],
+                  onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                      <Route<dynamic>>[
+                    MaterialPageRoute<void>(
+                      settings: const RouteSettings(name: '/tab-1'),
+                      builder: (_) => const Text('tab-1'),
+                    ),
+                  ],
+                ),
+                Navigator(
+                  observers: <NavigatorObserver>[MParticleNavigatorObserver()],
+                  onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                      <Route<dynamic>>[
+                    MaterialPageRoute<void>(
+                      settings: const RouteSettings(name: '/tab-2'),
+                      builder: (_) => const Text('tab-2'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-tab-launch');
+
+      final List<MethodCall> launchReports = _reportCalls(calls);
+      expect(
+        launchReports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-1'],
+      );
+      final String tab1Key =
+          _argsOf(launchReports.single)['routeKey'] as String;
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], tab1Key);
+
+      unawaited(
+        rootKey.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/details'),
+            builder: (_) => const Text('details'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-tab-return');
+
+      final List<MethodCall> returnReports = _reportCalls(calls);
+      expect(
+        returnReports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-1'],
+      );
+      expect(_argsOf(returnReports.single)['routeKey'], tab1Key);
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], tab1Key);
+    });
+
+    testWidgets(
+        'tab switch and push in same handler reports pushed route',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> tab2Key = GlobalKey<NavigatorState>();
+      final ValueNotifier<int> tabIndex = ValueNotifier<int>(0);
+      addTearDown(tabIndex.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          onGenerateRoute: (RouteSettings _) => MaterialPageRoute<void>(
+            settings: const RouteSettings(name: null),
+            builder: (_) => ValueListenableBuilder<int>(
+              valueListenable: tabIndex,
+              builder: (BuildContext _, int index, Widget? __) => IndexedStack(
+                index: index,
+                children: <Widget>[
+                  Navigator(
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-1'),
+                        builder: (_) => const Text('tab-1'),
+                      ),
+                    ],
+                  ),
+                  Navigator(
+                    key: tab2Key,
+                    observers: <NavigatorObserver>[
+                      MParticleNavigatorObserver(),
+                    ],
+                    onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                        <Route<dynamic>>[
+                      MaterialPageRoute<void>(
+                        settings: const RouteSettings(name: '/tab-2'),
+                        builder: (_) => const Text('tab-2'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      calls.clear();
+
+      tabIndex.value = 1;
+      unawaited(
+        tab2Key.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/tab-2-details'),
+            builder: (_) => const Text('tab-2-details'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-tab-2-details');
+
+      final List<MethodCall> reports = _reportCalls(calls);
+      expect(
+        reports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/tab-2-details'],
+      );
+      final String detailsKey = _argsOf(reports.single)['routeKey'] as String;
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], detailsKey);
+    });
+
+    testWidgets(
+        'root Navigator hidden behind splash screen still reports first route',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          builder: (BuildContext _, Widget? child) => IndexedStack(
+            index: 1,
+            children: <Widget>[
+              child ?? const SizedBox.shrink(),
+              const Text('splash'),
+            ],
+          ),
+          onGenerateRoute: (RouteSettings _) => MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/home'),
+            builder: (_) => const Text('home'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-root-hidden');
+
+      final List<MethodCall> reports = _reportCalls(calls);
+      expect(
+        reports.map((MethodCall c) => _argsOf(c)['screenName']).toList(),
+        ['/home'],
+      );
+      final String homeKey = _argsOf(reports.single)['routeKey'] as String;
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], homeKey);
     });
   });
 }
