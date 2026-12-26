@@ -2218,6 +2218,641 @@ void main() {
         ['/modal'],
       );
     });
+
+    test(
+        'creating a second listener detaches the first so pages log once',
+        () async {
+      final _FakeGoRouterDelegate delegate = _FakeGoRouterDelegate(
+        pageKey: const ValueKey<String>('home'),
+        matchedLocation: '/home',
+        fullPath: '/home',
+      );
+      final MParticleNavigatorObserver observer = MParticleNavigatorObserver();
+      final MParticleGoRouterListener first = MParticleGoRouterListener(
+        routerDelegate: delegate,
+        name: delegate.name,
+        visit: delegate.visit,
+      );
+      final MParticleGoRouterListener second = MParticleGoRouterListener(
+        routerDelegate: delegate,
+        name: delegate.name,
+        visit: delegate.visit,
+      );
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+
+      expect(
+        calls.where((MethodCall c) => c.method == 'clearWrapperRoute'),
+        isEmpty,
+      );
+      calls.clear();
+
+      delegate.navigate(
+        pageKey: const ValueKey<String>('details'),
+        matchedLocation: '/details',
+        fullPath: '/details',
+      );
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/details'],
+      );
+
+      // Disposing the replaced first listener must not disturb the active one.
+      first.dispose();
+      delegate.navigate(
+        pageKey: const ValueKey<String>('settings'),
+        matchedLocation: '/settings',
+        fullPath: '/settings',
+      );
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/details', '/settings'],
+      );
+
+      // Disposing the second listener restores observer reporting without
+      // resurrecting the first listener.
+      final Route<void> settingsPage =
+          _TestPage(key: const ValueKey<String>('settings'), name: '/settings')
+              .createRoute(_FakeBuildContext());
+      final Route<void> modal = _pageRoute('/modal');
+      observer.didPush(settingsPage, null);
+      observer.didPush(modal, settingsPage);
+      calls.clear();
+      second.dispose();
+      observer.didPop(modal, settingsPage);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/settings'],
+      );
+    });
+
+    test(
+        'popping one pushed route and pushing another in the same frame skips the GoRouter page below',
+        () async {
+      final _FakeGoRouterDelegate delegate = _FakeGoRouterDelegate(
+        pageKey: const ValueKey<String>('home'),
+        matchedLocation: '/home',
+        fullPath: '/home',
+      );
+      final MParticleNavigatorObserver observer = MParticleNavigatorObserver();
+      final MParticleGoRouterListener listener = MParticleGoRouterListener(
+        routerDelegate: delegate,
+        name: delegate.name,
+        visit: delegate.visit,
+      );
+      addTearDown(listener.dispose);
+
+      final Route<void> homePage =
+          _TestPage(key: const ValueKey<String>('home'), name: '/home')
+              .createRoute(_FakeBuildContext());
+      final Route<void> modalA = _pageRoute('/modal-a');
+      final Route<void> modalB = _pageRoute('/modal-b');
+      final Route<void> modalC = _pageRoute('/modal-c');
+
+      observer.didPush(homePage, null);
+      observer.didPush(modalA, homePage);
+      calls.clear();
+
+      observer.didPop(modalA, homePage);
+      observer.didPush(modalB, homePage);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/modal-b'],
+      );
+
+      // Same-frame didReplace back to GoRouter followed by push also skips /home.
+      calls.clear();
+      observer.didReplace(oldRoute: modalB, newRoute: homePage);
+      observer.didPush(modalC, homePage);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/modal-c'],
+      );
+
+      // Same-frame pop followed by GoRouter navigation also skips /home.
+      calls.clear();
+      observer.didPop(modalC, homePage);
+      delegate.navigate(
+        pageKey: const ValueKey<String>('details'),
+        matchedLocation: '/details',
+        fullPath: '/details',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/details'],
+      );
+
+      // A standalone pop back to the GoRouter page still re-reports it.
+      calls.clear();
+      final Route<void> detailsPage =
+          _TestPage(key: const ValueKey<String>('details'), name: '/details')
+              .createRoute(_FakeBuildContext());
+      final Route<void> modalD = _pageRoute('/modal-d');
+      observer.didPush(detailsPage, null);
+      observer.didPush(modalD, detailsPage);
+      calls.clear();
+      observer.didPop(modalD, detailsPage);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/details'],
+      );
+    });
+
+    test(
+        'reportRoute works inside a GoRouter page and survives modal and route returns',
+        () async {
+      final _FakeGoRouterDelegate delegate = _FakeGoRouterDelegate(
+        pageKey: const ValueKey<String>('tabs'),
+        matchedLocation: '/tabs',
+        fullPath: null,
+      );
+      final MParticleNavigatorObserver observer = MParticleNavigatorObserver();
+      final MParticleGoRouterListener listener = MParticleGoRouterListener(
+        routerDelegate: delegate,
+        name: delegate.name,
+        visit: delegate.visit,
+      );
+      addTearDown(listener.dispose);
+
+      final Route<void> tabsPage =
+          _TestPage(key: const ValueKey<String>('tabs'), name: null)
+              .createRoute(_FakeBuildContext());
+      observer.didPush(tabsPage, null);
+
+      expect(await mp.reportRoute('Tab Home', attributes: {'idx': '0'}), isTrue);
+      // Tapping the current tab again logs nothing.
+      expect(await mp.reportRoute('Tab Home', attributes: {'idx': '0'}), isFalse);
+      final String tabHomeKey =
+          _argsOf(_reportCalls(calls).single)['routeKey'] as String;
+
+      expect(await mp.reportRoute('Tab Orders'), isTrue);
+      final String tabOrdersKey =
+          _argsOf(_reportCalls(calls).last)['routeKey'] as String;
+      expect(tabOrdersKey, isNot(tabHomeKey));
+
+      // An imperative page pushed over the GoRouter tab page closes back to
+      // the remembered tab rather than clearing or logging a container name.
+      final Route<void> modal = _pageRoute('/modal');
+      observer.didPush(modal, tabsPage);
+      // Calling reportRoute inside the modal must not overwrite the GoRouter tab.
+      expect(await mp.reportRoute('Modal Tab'), isTrue);
+      observer.didPop(modal, tabsPage);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['Tab Home', 'Tab Orders', '/modal', 'Modal Tab', 'Tab Orders'],
+      );
+      expect(_argsOf(_reportCalls(calls).last)['routeKey'], tabOrdersKey);
+
+      // Pushing a GoRouter page and popping back re-reports the remembered tab
+      // with a new visit routeKey.
+      delegate.navigate(
+        pageKey: const ValueKey<String>('details'),
+        matchedLocation: '/details',
+        fullPath: '/details',
+      );
+      final Route<void> detailsPage =
+          _TestPage(key: const ValueKey<String>('details'), name: '/details')
+              .createRoute(_FakeBuildContext());
+      observer.didPush(detailsPage, tabsPage);
+      delegate.navigate(
+        pageKey: const ValueKey<String>('tabs'),
+        matchedLocation: '/tabs',
+        fullPath: null,
+      );
+      observer.didPop(detailsPage, tabsPage);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        [
+          'Tab Home',
+          'Tab Orders',
+          '/modal',
+          'Modal Tab',
+          'Tab Orders',
+          '/details',
+          'Tab Orders',
+        ],
+      );
+      expect(
+        _argsOf(_reportCalls(calls).last)['routeKey'],
+        isNot(tabOrdersKey),
+      );
+    });
+
+    test(
+        'closing a skipped GoRouter dialog preserves the underlying remembered tab',
+        () async {
+      final _FakeGoRouterDelegate delegate = _FakeGoRouterDelegate(
+        pageKey: const ValueKey<String>('tabs'),
+        matchedLocation: '/tabs',
+        fullPath: null,
+      );
+      final MParticleNavigatorObserver observer = MParticleNavigatorObserver();
+      final MParticleGoRouterListener listener = MParticleGoRouterListener(
+        routerDelegate: delegate,
+        name: delegate.name,
+        visit: delegate.visit,
+        shouldTrack: () => delegate.fullPath != '/dialog',
+      );
+      addTearDown(listener.dispose);
+
+      final Route<void> tabsPage =
+          _TestPage(key: const ValueKey<String>('tabs'), name: null)
+              .createRoute(_FakeBuildContext());
+      final Route<void> dialogPage =
+          const _FakePopupPage(key: ValueKey<String>('dialog'))
+              .createRoute(_FakeBuildContext());
+
+      observer.didPush(tabsPage, null);
+      expect(await mp.reportRoute('Tab Home'), isTrue);
+
+      delegate.navigate(
+        pageKey: const ValueKey<String>('dialog'),
+        matchedLocation: '/dialog',
+        fullPath: '/dialog',
+      );
+      observer.didPush(dialogPage, tabsPage);
+      delegate.navigate(
+        pageKey: const ValueKey<String>('tabs'),
+        matchedLocation: '/tabs',
+        fullPath: null,
+      );
+      observer.didPop(dialogPage, tabsPage);
+
+      // Returning via a GoRouter navigation still remembers Tab Home.
+      delegate.navigate(
+        pageKey: const ValueKey<String>('details'),
+        matchedLocation: '/details',
+        fullPath: '/details',
+      );
+      delegate.navigate(
+        pageKey: const ValueKey<String>('tabs'),
+        matchedLocation: '/tabs',
+        fullPath: null,
+      );
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['Tab Home', '/details', 'Tab Home'],
+      );
+    });
+
+    test(
+        'logs later GoRouter pages by name after reportRoute when visit returns null',
+        () async {
+      final _FakeGoRouterDelegate delegate = _FakeGoRouterDelegate(
+        pageKey: const ValueKey<String>('a'),
+        matchedLocation: '/a',
+        fullPath: '/a',
+      );
+      final MParticleGoRouterListener listener = MParticleGoRouterListener(
+        routerDelegate: delegate,
+        name: delegate.name,
+        visit: () => null,
+      );
+      addTearDown(listener.dispose);
+
+      expect(await mp.reportRoute('tab-b'), isTrue);
+
+      delegate.navigate(
+        pageKey: const ValueKey<String>('b'),
+        matchedLocation: '/b',
+        fullPath: '/b',
+      );
+      delegate.navigate(
+        pageKey: const ValueKey<String>('c'),
+        matchedLocation: '/c',
+        fullPath: '/c',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/a', 'tab-b', '/b', '/c'],
+      );
+    });
+  });
+
+  group('reportRoute and nested Navigator', () {
+    test(
+        'deduplicates repeated tab name, skips manual latch, and restores tab after modal pop',
+        () async {
+      final MParticleNavigatorObserver observer = MParticleNavigatorObserver();
+      final Route<void> tabsContainer = _pageRoute(null);
+      observer.didPush(tabsContainer, null);
+      calls.clear();
+
+      expect(await mp.reportRoute('   '), isFalse);
+      final Map<String, String?> attrs = <String, String?>{'tab': 'feed'};
+      expect(await mp.reportRoute('/feed', attributes: attrs), isTrue);
+      attrs['tab'] = 'mutated';
+      expect(await mp.reportRoute('/feed'), isFalse);
+
+      final String feedKey =
+          _argsOf(_reportCalls(calls).single)['routeKey'] as String;
+      expect(_argsOf(_reportCalls(calls).single)['attributes'], {'tab': 'feed'});
+      expect(
+        calls.where((MethodCall c) => c.method == 'logScreenEvent'),
+        isEmpty,
+      );
+
+      await mp.rokt.selectPlacements(identifier: 'offer-feed');
+      expect(_argsOf(calls.last)['routeKey'], feedKey);
+
+      final Route<void> details = _pageRoute('/details');
+      observer.didPush(details, tabsContainer);
+      observer.didPop(details, tabsContainer);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/feed', '/details', '/feed'],
+      );
+      expect(_argsOf(_reportCalls(calls).last)['routeKey'], feedKey);
+      expect(_argsOf(_reportCalls(calls).last)['attributes'], {'tab': 'feed'});
+
+      expect(await mp.reportRoute('/profile'), isTrue);
+      final String profileKey =
+          _argsOf(_reportCalls(calls).last)['routeKey'] as String;
+      expect(profileKey, isNot(feedKey));
+    });
+
+    test(
+        'reports route without observers and deduplicates repeats',
+        () async {
+      expect(await mp.reportRoute('/tab-a'), isTrue);
+      expect(await mp.reportRoute('/tab-a'), isFalse);
+      expect(await mp.reportRoute('/tab-b'), isTrue);
+      await mp.rokt.selectPlacements(identifier: 'offer-b');
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/tab-a', '/tab-b'],
+      );
+      expect(
+        _argsOf(calls.last)['routeKey'],
+        _argsOf(_reportCalls(calls).last)['routeKey'],
+      );
+    });
+
+    test(
+        'reportRoute allows retrying the same screen name after native rejection',
+        () async {
+      bool accept = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        channel,
+        (MethodCall call) async {
+          calls.add(call);
+          return call.method == 'reportWrapperRoute' ? accept : null;
+        },
+      );
+
+      expect(await mp.reportRoute('/tab-a'), isFalse);
+      accept = true;
+      expect(await mp.reportRoute('/tab-a'), isTrue);
+      expect(await mp.reportRoute('/tab-a'), isFalse);
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/tab-a', '/tab-a'],
+      );
+    });
+
+    test(
+        'offer has no routeKey when native refuses a replacement tab',
+        () async {
+      bool accept = true;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        channel,
+        (MethodCall call) async {
+          calls.add(call);
+          return call.method == 'reportWrapperRoute' ? accept : null;
+        },
+      );
+
+      expect(await mp.reportRoute('/tab-a'), isTrue);
+      accept = false;
+      expect(await mp.reportRoute('/tab-b'), isFalse);
+      await mp.rokt.selectPlacements(identifier: 'offer-after-refusal');
+
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last).containsKey('routeKey'), isFalse);
+    });
+
+    testWidgets(
+        'unnamed nested Navigator container logs once and restores last nested page',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+      final GlobalKey<NavigatorState> nestedKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          initialRoute: '/home',
+          routes: <String, WidgetBuilder>{
+            '/home': (_) => const Text('home'),
+          },
+        ),
+      );
+      await tester.pump();
+      final String homeKey =
+          _argsOf(_reportCalls(calls).single)['routeKey'] as String;
+      calls.clear();
+
+      unawaited(
+        rootKey.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: null),
+            builder: (_) => Navigator(
+              key: nestedKey,
+              observers: <NavigatorObserver>[MParticleNavigatorObserver()],
+              initialRoute: 'step-1',
+              onGenerateRoute: (RouteSettings settings) =>
+                  MaterialPageRoute<void>(
+                settings: settings,
+                builder: (_) => _OfferInInitStateWidget(
+                  sdk: mp,
+                  placementId: 'offer-${settings.name}',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['step-1'],
+      );
+      final String step1Key =
+          _argsOf(_reportCalls(calls).single)['routeKey'] as String;
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(
+        _argsOf(calls.last)['routeKey'],
+        step1Key,
+      );
+
+      unawaited(nestedKey.currentState!.pushNamed('step-2'));
+      await tester.pumpAndSettle();
+      final String step2Key =
+          _argsOf(_reportCalls(calls).last)['routeKey'] as String;
+
+      unawaited(
+        rootKey.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/help'),
+            builder: (_) => const Text('help'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['step-1', 'step-2', '/help', 'step-2'],
+      );
+      expect(_argsOf(_reportCalls(calls).last)['routeKey'], step2Key);
+
+      nestedKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      unawaited(
+        rootKey.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/faq'),
+            builder: (_) => const Text('faq'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        [
+          'step-1',
+          'step-2',
+          '/help',
+          'step-2',
+          'step-1',
+          '/faq',
+          'step-1',
+        ],
+      );
+      expect(_argsOf(_reportCalls(calls).last)['routeKey'], step1Key);
+
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(_argsOf(_reportCalls(calls).last)['screenName'], '/home');
+      expect(_argsOf(_reportCalls(calls).last)['routeKey'], homeKey);
+    });
+
+    testWidgets(
+        'deep link over home page with nested Navigator restores deep-linked route after pop',
+        (WidgetTester tester) async {
+      final GlobalKey<NavigatorState> rootKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootKey,
+          navigatorObservers: <NavigatorObserver>[
+            MParticleNavigatorObserver(),
+          ],
+          initialRoute: '/product',
+          routes: <String, WidgetBuilder>{
+            '/': (_) => Navigator(
+                  observers: <NavigatorObserver>[MParticleNavigatorObserver()],
+                  onGenerateInitialRoutes: (NavigatorState _, String __) =>
+                      <Route<dynamic>>[
+                    MaterialPageRoute<void>(
+                      settings: const RouteSettings(name: '/home-tab'),
+                      builder: (_) => const Text('home-tab'),
+                    ),
+                  ],
+                ),
+            '/product': (_) => const Text('product'),
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final MethodCall productLaunch = _reportCalls(calls).firstWhere(
+        (MethodCall c) => _argsOf(c)['screenName'] == '/product',
+      );
+      final String productKey = _argsOf(productLaunch)['routeKey'] as String;
+      calls.clear();
+
+      unawaited(
+        rootKey.currentState!.push(
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: '/reviews'),
+            builder: (_) => const Text('reviews'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      rootKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      await mp.rokt.selectPlacements(identifier: 'offer-product');
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        ['/reviews', '/product'],
+      );
+      expect(_argsOf(_reportCalls(calls).last)['routeKey'], productKey);
+      expect(calls.last.method, 'roktSelectPlacements');
+      expect(_argsOf(calls.last)['routeKey'], productKey);
+    });
   });
 }
 

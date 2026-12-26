@@ -65,6 +65,8 @@ class MparticleFlutterSdk {
 
   static final Map<int, String> _placeholders = {};
   static String? _activeRouteKey;
+  static Object? _activeRouteOwner;
+  static _RememberedRoute? _standaloneRememberedRoute;
   static int _activeRouteGeneration = 0;
   static final Map<Object, void Function()> _pendingWrapperRouteActions =
       <Object, void Function()>{};
@@ -86,6 +88,8 @@ class MparticleFlutterSdk {
     _activeRouteGeneration++;
     _cancelPendingWrapperRoute();
     _activeRouteKey = null;
+    _activeRouteOwner = null;
+    _standaloneRememberedRoute = null;
     _wrapperRouteLifecycleObserver.detach();
   }
 
@@ -263,6 +267,106 @@ class MparticleFlutterSdk {
       'customAttributes': screenEvent.customAttributes,
       'customFlags': screenEvent.customFlags
     });
+  }
+
+  /// Reports the currently visible screen for widget-based navigation such as
+  /// tabs without tripping the manual [logScreenEvent] latch.
+  ///
+  /// Repeated calls with the same [screenName] on the same page are ignored.
+  /// When a route opened over this page closes, the last reported screen name
+  /// and attributes are reported again instead of the container route.
+  ///
+  /// Returns `true` when the native SDK accepts the route, or `false` when
+  /// [screenName] is blank, repeats the current screen on the same page, or
+  /// the native SDK rejects the report.
+  Future<bool> reportRoute(
+    String screenName, {
+    Map<String, String?>? attributes,
+  }) async {
+    if (screenName.trim().isEmpty) {
+      return false;
+    }
+    final Map<String, String?>? copiedAttributes =
+        attributes == null ? null : Map<String, String?>.from(attributes);
+    final Object? owner = _activeRouteOwner;
+    if (owner is MParticleGoRouterListener &&
+        !owner._disposed &&
+        identical(MParticleGoRouterListener._active, owner)) {
+      final _RememberedRoute? existing = owner._rememberedForCurrentVisit();
+      if (existing != null &&
+          existing.screenName == screenName &&
+          _activeRouteKey == existing.routeKey) {
+        return false;
+      }
+      final String routeKey = MParticleNavigatorObserver._nextRouteKey();
+      final _RememberedRoute remembered = _RememberedRoute(
+        screenName: screenName,
+        routeKey: routeKey,
+        attributes: copiedAttributes,
+      );
+      owner._rememberTab(remembered);
+      _standaloneRememberedRoute = null;
+      _setActiveRouteKey(routeKey);
+      _cancelPendingWrapperRoute();
+      return _reportWrapperRoute(
+        screenName: screenName,
+        routeKey: routeKey,
+        attributes: copiedAttributes,
+        updateActiveRoute: false,
+      );
+    }
+    final Route<dynamic>? ownerRoute =
+        owner is WeakReference<Route<dynamic>> ? owner.target : null;
+    if (ownerRoute != null) {
+      final _RememberedRoute? existing =
+          MParticleNavigatorObserver._rememberedRoutes[ownerRoute];
+      if (existing != null &&
+          existing.screenName == screenName &&
+          _activeRouteKey == existing.routeKey) {
+        return false;
+      }
+      final String routeKey = MParticleNavigatorObserver._nextRouteKey();
+      final _RememberedRoute remembered = _RememberedRoute(
+        screenName: screenName,
+        routeKey: routeKey,
+        attributes: copiedAttributes,
+        leafRoute: WeakReference<Route<dynamic>>(ownerRoute),
+      );
+      MParticleNavigatorObserver._rememberedRoutes[ownerRoute] = remembered;
+      _standaloneRememberedRoute = null;
+      MParticleNavigatorObserver._updateEnclosingRemembered(
+        ownerRoute.navigator,
+        remembered,
+      );
+      _setActiveRouteKey(routeKey);
+      _cancelPendingWrapperRoute();
+      return _reportWrapperRoute(
+        screenName: screenName,
+        routeKey: routeKey,
+        attributes: copiedAttributes,
+        updateActiveRoute: false,
+      );
+    }
+    final _RememberedRoute? existing = _standaloneRememberedRoute;
+    if (existing != null &&
+        existing.screenName == screenName &&
+        _activeRouteKey == existing.routeKey) {
+      return false;
+    }
+    final String routeKey = MParticleNavigatorObserver._nextRouteKey();
+    _standaloneRememberedRoute = _RememberedRoute(
+      screenName: screenName,
+      routeKey: routeKey,
+      attributes: copiedAttributes,
+    );
+    _setActiveRouteKey(routeKey);
+    _cancelPendingWrapperRoute();
+    return _reportWrapperRoute(
+      screenName: screenName,
+      routeKey: routeKey,
+      attributes: copiedAttributes,
+      updateActiveRoute: false,
+    );
   }
 
   Future<bool> _reportWrapperRoute({

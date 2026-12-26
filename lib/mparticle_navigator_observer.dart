@@ -1,5 +1,26 @@
 part of 'mparticle_flutter_sdk.dart';
 
+class _RememberedRoute {
+  _RememberedRoute({
+    required this.screenName,
+    required this.routeKey,
+    this.attributes,
+    this.leafRoute,
+  });
+
+  final String screenName;
+  final String routeKey;
+  final Map<String, String?>? attributes;
+  final WeakReference<Route<dynamic>>? leafRoute;
+}
+
+class _GoRouterRouteTag {
+  _GoRouterRouteTag(this.listener, this.visit);
+
+  final MParticleGoRouterListener listener;
+  final Object visit;
+}
+
 /// Signature for extracting a screen name from a route's [RouteSettings].
 typedef MParticleScreenNameExtractor = String? Function(RouteSettings settings);
 
@@ -78,6 +99,34 @@ class MParticleNavigatorObserver extends NavigatorObserver {
       Expando<String>('mparticle_route_key');
   static final Expando<WeakReference<Route<dynamic>>> _currentRoutes =
       Expando<WeakReference<Route<dynamic>>>('mparticle_current_route');
+  static final Expando<_RememberedRoute> _rememberedRoutes =
+      Expando<_RememberedRoute>('mparticle_remembered_route');
+
+  static void _updateEnclosingRemembered(
+    NavigatorState? startNavigator,
+    _RememberedRoute? remembered,
+  ) {
+    NavigatorState? current = startNavigator;
+    while (current != null) {
+      if (!current.mounted) {
+        break;
+      }
+      final NavigatorState? parent =
+          current.context.findAncestorStateOfType<NavigatorState>();
+      if (parent == null) {
+        break;
+      }
+      final Route<dynamic>? enclosing = ModalRoute.of(current.context);
+      if (enclosing != null) {
+        if (MParticleGoRouterListener._owns(enclosing) ||
+            !identical(_currentRoutes[parent]?.target, enclosing)) {
+          break;
+        }
+        _rememberedRoutes[enclosing] = remembered;
+      }
+      current = parent;
+    }
+  }
 
   WeakReference<Route<dynamic>>? _fallbackCurrentRoute;
 
@@ -130,6 +179,9 @@ class MParticleNavigatorObserver extends NavigatorObserver {
           route.isCurrent ||
           !_hasTrackedCurrentAbove(previousRoute)) {
         _setCurrentRoute(route);
+        if (navigator == null || route.isCurrent) {
+          MParticleGoRouterListener._attachRouteVisit(route);
+        }
       }
       return;
     }
@@ -166,6 +218,9 @@ class MParticleNavigatorObserver extends NavigatorObserver {
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
     super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
+    if (oldRoute != null && !identical(oldRoute, newRoute)) {
+      MParticleGoRouterListener._forgetRoute(oldRoute);
+    }
     final Route<dynamic>? current = _getCurrentRoute();
     final bool replacesActive = oldRoute == null ||
         current == null ||
@@ -174,10 +229,13 @@ class MParticleNavigatorObserver extends NavigatorObserver {
     if (MParticleGoRouterListener._owns(newRoute)) {
       if (replacesActive) {
         _setCurrentRoute(newRoute);
+        if (newRoute != null && (navigator == null || newRoute.isCurrent)) {
+          MParticleGoRouterListener._attachRouteVisit(newRoute);
+        }
         if (oldRoute != null &&
             oldRoute.settings is! Page &&
             identical(oldRoute, current)) {
-          MParticleGoRouterListener._active!._reReportIfNotActive();
+          MParticleGoRouterListener._active!._scheduleReReport(_pendingScope);
         }
       }
       return;
@@ -189,7 +247,7 @@ class MParticleNavigatorObserver extends NavigatorObserver {
       _reportRoute(newRoute, defer: false);
     } else {
       _setCurrentRoute(newRoute);
-      _clearActiveRoute(defer: false);
+      _clearActiveRoute(defer: false, ownerRoute: newRoute);
     }
   }
 
@@ -206,13 +264,14 @@ class MParticleNavigatorObserver extends NavigatorObserver {
   }
 
   void _handlePopOrRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    MParticleGoRouterListener._forgetRoute(route);
     if (!identical(route, _getCurrentRoute())) {
       return;
     }
     if (MParticleGoRouterListener._owns(previousRoute)) {
       _setCurrentRoute(previousRoute);
       if (route.settings is! Page) {
-        MParticleGoRouterListener._active!._reReportIfNotActive();
+        MParticleGoRouterListener._active!._scheduleReReport(_pendingScope);
       }
       return;
     }
@@ -224,14 +283,18 @@ class MParticleNavigatorObserver extends NavigatorObserver {
       _reportRoute(previousRoute, defer: true);
     } else {
       _setCurrentRoute(previousRoute);
-      _clearActiveRoute(defer: true);
+      _clearActiveRoute(defer: true, ownerRoute: previousRoute);
     }
   }
 
   Object get _pendingScope => navigator ?? this;
 
-  void _clearActiveRoute({required bool defer}) {
+  void _clearActiveRoute({required bool defer, Route<dynamic>? ownerRoute}) {
     MparticleFlutterSdk._setActiveRouteKey(null);
+    MparticleFlutterSdk._activeRouteOwner =
+        ownerRoute != null ? WeakReference<Route<dynamic>>(ownerRoute) : null;
+    MparticleFlutterSdk._standaloneRememberedRoute = null;
+    _updateEnclosingRemembered(navigator, null);
     final int generation = MparticleFlutterSdk._activeRouteGeneration;
     if (defer) {
       MparticleFlutterSdk._scheduleWrapperRouteAction(
@@ -250,6 +313,47 @@ class MParticleNavigatorObserver extends NavigatorObserver {
 
   void _reportRoute(Route<dynamic> route, {required bool defer}) {
     _setCurrentRoute(route);
+    final _RememberedRoute? rawRemembered = _rememberedRoutes[route];
+    final Route<dynamic>? leaf = rawRemembered?.leafRoute?.target;
+    final bool leafDetached = leaf != null &&
+        !identical(leaf, route) &&
+        (leaf.navigator == null ||
+            !leaf.navigator!.mounted ||
+            !leaf.isActive);
+    if (leafDetached) {
+      _rememberedRoutes[route] = null;
+    }
+    final _RememberedRoute? remembered = leafDetached ? null : rawRemembered;
+    if (remembered != null) {
+      MparticleFlutterSdk._setActiveRouteKey(remembered.routeKey);
+      MparticleFlutterSdk._activeRouteOwner =
+          remembered.leafRoute ?? WeakReference<Route<dynamic>>(route);
+      MparticleFlutterSdk._standaloneRememberedRoute = null;
+      _updateEnclosingRemembered(navigator, remembered);
+      if (defer) {
+        MparticleFlutterSdk._scheduleWrapperRouteAction(
+          _pendingScope,
+          () {
+            if (route.navigator != null && !route.isActive) {
+              return;
+            }
+            _sendReportWrapperRoute(
+              screenName: remembered.screenName,
+              routeKey: remembered.routeKey,
+              attributes: remembered.attributes,
+            );
+          },
+        );
+      } else {
+        MparticleFlutterSdk._cancelPendingWrapperRoute();
+        _sendReportWrapperRoute(
+          screenName: remembered.screenName,
+          routeKey: remembered.routeKey,
+          attributes: remembered.attributes,
+        );
+      }
+      return;
+    }
     final int preExtractGeneration = MparticleFlutterSdk._activeRouteGeneration;
     final String screenName;
     final Map<String, String?>? attributes;
@@ -272,19 +376,23 @@ class MParticleNavigatorObserver extends NavigatorObserver {
         }
         if (MparticleFlutterSdk._activeRouteGeneration ==
             preExtractGeneration) {
-          _clearActiveRoute(defer: defer);
+          _clearActiveRoute(defer: defer, ownerRoute: route);
         }
         return;
       }
       screenName = extractedName;
-      attributes = attributesExtractor?.call(route);
+      final Map<String, String?>? rawAttributes =
+          attributesExtractor?.call(route);
+      attributes = rawAttributes == null
+          ? null
+          : Map<String, String?>.from(rawAttributes);
     } catch (error) {
       debugPrint(
         '[mParticle] Failed to extract route metadata '
         '(${error.runtimeType}).',
       );
       if (MparticleFlutterSdk._activeRouteGeneration == preExtractGeneration) {
-        _clearActiveRoute(defer: defer);
+        _clearActiveRoute(defer: defer, ownerRoute: route);
       }
       return;
     }
@@ -292,7 +400,18 @@ class MParticleNavigatorObserver extends NavigatorObserver {
       return;
     }
     final String routeKey = _routeKeyFor(route);
+    final WeakReference<Route<dynamic>> routeRef =
+        WeakReference<Route<dynamic>>(route);
+    final _RememberedRoute entry = _RememberedRoute(
+      screenName: screenName,
+      routeKey: routeKey,
+      attributes: attributes,
+      leafRoute: routeRef,
+    );
     MparticleFlutterSdk._setActiveRouteKey(routeKey);
+    MparticleFlutterSdk._activeRouteOwner = routeRef;
+    MparticleFlutterSdk._standaloneRememberedRoute = null;
+    _updateEnclosingRemembered(navigator, entry);
     if (defer) {
       MparticleFlutterSdk._scheduleWrapperRouteAction(
         _pendingScope,
@@ -373,6 +492,10 @@ class MParticleGoRouterListener {
     this.attributesExtractor,
     this.shouldTrack,
   }) {
+    final MParticleGoRouterListener? previous = _active;
+    if (previous != null && !identical(previous, this)) {
+      previous._detach();
+    }
     routerDelegate.addListener(_onChange);
     _active = this;
     _onChange();
@@ -386,27 +509,79 @@ class MParticleGoRouterListener {
 
   static MParticleGoRouterListener? _active;
   static final Object _readFailed = Object();
+  static final Expando<_GoRouterRouteTag> _routeVisits =
+      Expando<_GoRouterRouteTag>('mparticle_gorouter_route_visit');
   static bool _owns(Route<dynamic>? route) =>
       _active != null && route?.settings is Page;
 
+  static void _attachRouteVisit(Route<dynamic> route) {
+    final MParticleGoRouterListener? active = _active;
+    if (active == null || active._disposed || active._lastVisitSkipped) {
+      return;
+    }
+    final Object? visit = active._visit;
+    if (visit != null) {
+      _routeVisits[route] = _GoRouterRouteTag(active, visit);
+    }
+  }
+
+  static void _forgetRoute(Route<dynamic> route) {
+    final _GoRouterRouteTag? tag = _routeVisits[route];
+    if (tag == null) {
+      return;
+    }
+    _routeVisits[route] = null;
+    if (!tag.listener._disposed) {
+      tag.listener._rememberedByVisit.remove(tag.visit);
+    }
+  }
+
+  final Map<Object, _RememberedRoute> _rememberedByVisit =
+      <Object, _RememberedRoute>{};
+  bool _disposed = false;
+  bool _lastVisitSkipped = false;
   Object? _visit;
   String? _routeKey;
   String? _screenName;
   Map<String, String?>? _attributes;
 
+  _RememberedRoute? _rememberedForCurrentVisit() {
+    final Object? currentVisit = _visit;
+    if (currentVisit != null) {
+      return _rememberedByVisit[currentVisit];
+    }
+    return null;
+  }
+
+  void _rememberTab(_RememberedRoute remembered) {
+    _routeKey = remembered.routeKey;
+    _screenName = remembered.screenName;
+    _attributes = remembered.attributes;
+    final Object? currentVisit = _visit;
+    if (currentVisit != null) {
+      _rememberedByVisit[currentVisit] = remembered;
+    }
+  }
+
   void _onChange() {
+    if (_disposed) {
+      return;
+    }
     final Object? rawVisit = _tryRead(visit);
     final bool visitFailed = identical(rawVisit, _readFailed);
     final Object? current = visitFailed ? null : rawVisit;
     if (current != null && current == _visit) {
+      _lastVisitSkipped = false;
       return;
     }
     if (!visitFailed && shouldTrack != null) {
       final Object? track = _tryRead(shouldTrack!);
       if (track == false) {
+        _lastVisitSkipped = true;
         return;
       }
       if (identical(track, _readFailed)) {
+        _lastVisitSkipped = false;
         _visit = null;
         _routeKey = MParticleNavigatorObserver._nextRouteKey();
         _screenName = null;
@@ -415,25 +590,54 @@ class MParticleGoRouterListener {
         return;
       }
     }
+    _lastVisitSkipped = false;
     _visit = current;
     _routeKey = MParticleNavigatorObserver._nextRouteKey();
-    final String? screenName = _read(name);
-    _screenName = screenName;
-    final bool hasName = screenName != null && screenName.trim().isNotEmpty;
-    final Map<String, String?>? attrs =
-        (hasName && attributesExtractor != null)
-            ? _read(attributesExtractor!)
-            : null;
-    _attributes = attrs == null ? null : Map<String, String?>.from(attrs);
+    final Object? rawName = _tryRead(name);
+    final bool nameFailed = identical(rawName, _readFailed);
+    final _RememberedRoute? remembered =
+        nameFailed || current == null ? null : _rememberedByVisit[current];
+    if (remembered != null && current != null) {
+      _screenName = remembered.screenName;
+      _attributes = remembered.attributes == null
+          ? null
+          : Map<String, String?>.from(remembered.attributes!);
+      _rememberedByVisit[current] = _RememberedRoute(
+        screenName: _screenName!,
+        routeKey: _routeKey!,
+        attributes: _attributes,
+      );
+    } else {
+      final String? screenName = nameFailed ? null : rawName as String?;
+      _screenName = screenName;
+      final bool hasName = screenName != null && screenName.trim().isNotEmpty;
+      final Map<String, String?>? attrs =
+          (hasName && attributesExtractor != null)
+              ? _read(attributesExtractor!)
+              : null;
+      _attributes = attrs == null ? null : Map<String, String?>.from(attrs);
+    }
     _sendCurrent();
   }
 
-  void _reReportIfNotActive() {
+  void _scheduleReReport(Object scope) {
     final String? routeKey = _routeKey;
     if (routeKey == null || MparticleFlutterSdk._activeRouteKey == routeKey) {
       return;
     }
-    _sendCurrent();
+    MparticleFlutterSdk._setActiveRouteKey(routeKey);
+    MparticleFlutterSdk._activeRouteOwner = this;
+    MparticleFlutterSdk._standaloneRememberedRoute = null;
+    final int generation = MparticleFlutterSdk._activeRouteGeneration;
+    MparticleFlutterSdk._scheduleWrapperRouteAction(
+      scope,
+      () {
+        if (_disposed || !identical(_active, this)) {
+          return;
+        }
+        _dispatchCurrent(generation);
+      },
+    );
   }
 
   void _sendCurrent() {
@@ -442,10 +646,22 @@ class MParticleGoRouterListener {
       return;
     }
     MparticleFlutterSdk._setActiveRouteKey(routeKey);
+    MparticleFlutterSdk._activeRouteOwner = this;
+    MparticleFlutterSdk._standaloneRememberedRoute = null;
     MparticleFlutterSdk._cancelPendingWrapperRoute();
+    _dispatchCurrent(MparticleFlutterSdk._activeRouteGeneration);
+  }
+
+  void _dispatchCurrent(int generation) {
+    final String? routeKey = _routeKey;
+    if (routeKey == null) {
+      return;
+    }
     final String? screenName = _screenName;
     if (screenName == null || screenName.trim().isEmpty) {
-      MParticleNavigatorObserver._sendClearWrapperRoute();
+      if (MparticleFlutterSdk._activeRouteGeneration == generation) {
+        MParticleNavigatorObserver._sendClearWrapperRoute();
+      }
       return;
     }
     MParticleNavigatorObserver._sendReportWrapperRoute(
@@ -469,11 +685,23 @@ class MParticleGoRouterListener {
     return identical(value, _readFailed) ? null : value as T?;
   }
 
-  void dispose() {
+  void _detach() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
     routerDelegate.removeListener(_onChange);
+    _rememberedByVisit.clear();
     if (identical(_active, this)) {
       _active = null;
     }
+    if (identical(MparticleFlutterSdk._activeRouteOwner, this)) {
+      MparticleFlutterSdk._activeRouteOwner = null;
+    }
+  }
+
+  void dispose() {
+    _detach();
     if (_routeKey != null && MparticleFlutterSdk._activeRouteKey == _routeKey) {
       MparticleFlutterSdk._setActiveRouteKey(null);
       MParticleNavigatorObserver._sendClearWrapperRoute();

@@ -481,14 +481,28 @@ void main() {
 }
 ```
 
-Attach a separate `MParticleNavigatorObserver` instance to each nested `Navigator` or GoRouter `ShellRoute(observers: [...])`.
+Attach a separate `MParticleNavigatorObserver` instance to each nested `Navigator` or GoRouter `ShellRoute(observers: [...])`. Leave the container route of a nested `Navigator` unnamed, or opening it logs an extra page view; returning from a route pushed over the container re-reports the last page shown inside the nested `Navigator`.
+
+**Widget tabs (`reportRoute`):** For tabs that swap widgets (such as `BottomNavigationBar`), call `mpInstance?.reportRoute(screenName, attributes: ...)` without tripping the manual `logScreenEvent` latch. Leave the tab container's route unnamed, or opening it logs an extra page view. With `MaterialApp(home: Tabs())`, Flutter always names that route `/`, so the app logs an extra page view called `/` at launch; return `null` for `/` from `nameExtractor` to skip it.
+- `reportRoute` ignores repeated calls with the same `screenName` on the same page.
+- When a route opened over the tabs closes, the last reported tab name and attributes are reported again instead of the container route.
+- `reportRoute` also works for tabs inside a GoRouter page.
+- `reportRoute` is for tabs on a page, not inside a dialog or bottom sheet; after the sheet closes, offers keep the sheet tab's ID.
+
+```dart
+mpInstance?.reportRoute(
+  '/home-tab',
+  attributes: {'section': 'home'},
+);
+```
 
 **GoRouter helper:** `MParticleGoRouterListener` observes `router.routerDelegate` without adding a `go_router` dependency. It tracks `StatefulShellRoute.indexedStack` tab switches, `context.replace`, in-place path parameter changes (`context.go('/product/42')` to `/product/43`), and returning to a shell route after closing a full-screen GoRouter page.
+- Only one listener is active at a time; creating a new `MParticleGoRouterListener` detaches the previous one so pages are not logged twice.
 - Pass `name: () => router.state.fullPath` so the route pattern (for example `/product/:id`) is logged directly with no masking applied.
 - Pass `visit: () => (router.state.pageKey, router.state.matchedLocation)` so pushing the same route twice and changing path parameters directly each log a new visit, while `refresh` and query-only updates with unchanged values do not.
-- Pass `shouldTrack` returning `false` for GoRouter dialog or sheet `Page` routes pushed over the current tracked page so they are skipped without clearing or replacing the underlying page's key (and closing the overlay does not re-log the page underneath). Returning `false` should only be used when the previous tracked page remains beneath the overlay; if `shouldTrack` throws, the previous native route is cleared. Returning `null` or a blank string from `name` still clears the previous native route.
+- Pass `shouldTrack` returning `false` for GoRouter dialog or sheet `Page` routes pushed over the current tracked page so they are skipped without clearing or replacing the underlying page's key (and closing the overlay does not re-log the page underneath). Returning `false` should only be used when the previous tracked page remains beneath the overlay; if `shouldTrack` throws, the previous native route is cleared. Returning `null` or a blank string from `name` still clears the previous native route unless a tab was recorded for that visit with `reportRoute`.
 - While a listener is active, `MParticleNavigatorObserver` skips routes whose `RouteSettings` is a `Page` so GoRouter pages are reported once. Imperative `Navigator.push` routes are still reported by the observer, and closing one back to a `Page` route re-reports the active GoRouter page. Open pages with `context.push` when you use GoRouter (an imperative `Navigator.push` left open inside a tab is logged as the tab after switching tabs or returning from a GoRouter page). Avoid combining `MParticleGoRouterListener` with a separate non-GoRouter `Navigator(pages: ...)` that relies on `MParticleNavigatorObserver`.
-- If `name` or `visit` throws (for example `router.state` before the first route or on an unknown URL), or `name` returns `null` or a blank string, no page view is logged, the previous native route is cleared, and a unique opaque key is sent on subsequent placements.
+- If `name` or `visit` throws (for example `router.state` before the first route or on an unknown URL), or `name` returns `null` or a blank string (when no tab was recorded for that visit with `reportRoute`), no page view is logged, the previous native route is cleared, and a unique opaque key is sent on subsequent placements.
 - Call `dispose()` when tearing down the router to remove the listener and clear its active route key if it is still current.
 
 **Unnamed routes are skipped:** `Navigator.push(context, MaterialPageRoute(builder: ...))` logs nothing unless the route has a `RouteSettings.name` or you provide a custom `nameExtractor`. In debug builds, the observer logs a one-time warning when an unnamed `PageRoute` is skipped.
@@ -520,7 +534,7 @@ MParticleNavigatorObserver(
 **What is sent:**
 - By default, `nameExtractor` reads `RouteSettings.name`, strips query strings and fragments, and replaces numeric and UUID path segments with `:id`.
 - Emails, phone numbers, and other dynamic IDs are **not** masked automatically; provide a custom `nameExtractor` if route names can contain them.
-- `attributesExtractor` is the only way screen attributes are sent.
+- `attributesExtractor` (or `attributes` on `reportRoute`) sends screen attributes.
 - Custom `nameExtractor` and `attributesExtractor` callbacks must not throw. If one throws, the observer logs the error type with `debugPrint`, clears the active route key, and lets navigation continue.
 
 **Manual logging:** Calling `logScreenEvent(...)` manually clears the active route key and turns automatic screen views off for that app version. Native logs one debug warning.
