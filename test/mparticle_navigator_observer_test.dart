@@ -2558,6 +2558,158 @@ void main() {
         ['/a', 'tab-b', '/b', '/c'],
       );
     });
+
+    testWidgets(
+        'reopening a GoRouter page after a deep-link launch logs its own name instead of a stale tab',
+        (WidgetTester tester) async {
+      final _FakeGoRouterDelegate delegate = _FakeGoRouterDelegate(
+        pageKey: const ValueKey<String>('detail'),
+        matchedLocation: '/list/detail',
+        fullPath: '/list/detail',
+      );
+      final MParticleGoRouterListener listener = MParticleGoRouterListener(
+        routerDelegate: delegate,
+        name: delegate.name,
+        visit: delegate.visit,
+      );
+      addTearDown(listener.dispose);
+
+      List<Page<void>> pages = <Page<void>>[
+        const _WidgetTestPage(
+          key: ValueKey<String>('list'),
+          name: '/list',
+          child: Text('list'),
+        ),
+        const _WidgetTestPage(
+          key: ValueKey<String>('detail'),
+          name: 'detail',
+          child: Text('detail'),
+        ),
+      ];
+      late StateSetter setPages;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (BuildContext context, StateSetter setState) {
+              setPages = setState;
+              return Navigator(
+                observers: <NavigatorObserver>[MParticleNavigatorObserver()],
+                pages: pages,
+                onPopPage: (Route<dynamic> route, dynamic result) =>
+                    route.didPop(result),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pop back to /list (delegate notifies before Navigator removes /detail).
+      delegate.navigate(
+        pageKey: const ValueKey<String>('list'),
+        matchedLocation: '/list',
+        fullPath: '/list',
+      );
+      setPages(() {
+        pages = <Page<void>>[
+          const _WidgetTestPage(
+            key: ValueKey<String>('list'),
+            name: '/list',
+            child: Text('list'),
+          ),
+        ];
+      });
+      await tester.pumpAndSettle();
+
+      expect(await mp.reportRoute('Tab B'), isTrue);
+
+      // Push /details over the still-mounted /list and pop back: restores Tab B.
+      delegate.navigate(
+        pageKey: const ValueKey<String>('details'),
+        matchedLocation: '/details',
+        fullPath: '/details',
+      );
+      setPages(() {
+        pages = <Page<void>>[
+          const _WidgetTestPage(
+            key: ValueKey<String>('list'),
+            name: '/list',
+            child: Text('list'),
+          ),
+          const _WidgetTestPage(
+            key: ValueKey<String>('details'),
+            name: '/details',
+            child: Text('details'),
+          ),
+        ];
+      });
+      await tester.pumpAndSettle();
+      delegate.navigate(
+        pageKey: const ValueKey<String>('list'),
+        matchedLocation: '/list',
+        fullPath: '/list',
+      );
+      setPages(() {
+        pages = <Page<void>>[
+          const _WidgetTestPage(
+            key: ValueKey<String>('list'),
+            name: '/list',
+            child: Text('list'),
+          ),
+        ];
+      });
+      await tester.pumpAndSettle();
+      expect(_argsOf(_reportCalls(calls).last)['screenName'], 'Tab B');
+
+      // Leave /list completely so its route is unmounted, then reopen it.
+      delegate.navigate(
+        pageKey: const ValueKey<String>('other'),
+        matchedLocation: '/other',
+        fullPath: '/other',
+      );
+      setPages(() {
+        pages = <Page<void>>[
+          const _WidgetTestPage(
+            key: ValueKey<String>('other'),
+            name: '/other',
+            child: Text('other'),
+          ),
+        ];
+      });
+      await tester.pumpAndSettle();
+
+      delegate.navigate(
+        pageKey: const ValueKey<String>('list'),
+        matchedLocation: '/list',
+        fullPath: '/list',
+      );
+      setPages(() {
+        pages = <Page<void>>[
+          const _WidgetTestPage(
+            key: ValueKey<String>('list'),
+            name: '/list',
+            child: Text('list'),
+          ),
+        ];
+      });
+      await tester.pumpAndSettle();
+
+      expect(
+        _reportCalls(calls)
+            .map((MethodCall c) => _argsOf(c)['screenName'])
+            .toList(),
+        [
+          '/list/detail',
+          '/list',
+          'Tab B',
+          '/details',
+          'Tab B',
+          '/other',
+          '/list',
+        ],
+      );
+    });
   });
 
   group('reportRoute and nested Navigator', () {

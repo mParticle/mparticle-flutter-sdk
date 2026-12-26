@@ -270,6 +270,11 @@ class MParticleNavigatorObserver extends NavigatorObserver {
     }
     if (MParticleGoRouterListener._owns(previousRoute)) {
       _setCurrentRoute(previousRoute);
+      if (previousRoute!.isCurrent &&
+          MParticleGoRouterListener._routeVisits[previousRoute] == null) {
+        // A deep link pushes this page below another one, so didPush didn't tag it.
+        MParticleGoRouterListener._attachRouteVisit(previousRoute);
+      }
       if (route.settings is! Page) {
         MParticleGoRouterListener._active!._scheduleReReport(_pendingScope);
       }
