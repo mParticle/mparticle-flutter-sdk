@@ -396,6 +396,8 @@ await mpInstance?.rokt.selectPlacements(
 );
 ```
 
+Request offers when the app is active again, not while it is in the background: on iOS, the automatic page view ID may be missing on background requests and the sheet can fail to display when returning to the foreground.
+
 For iOS shoppable ads:
 
 ```dart
