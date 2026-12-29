@@ -60,6 +60,14 @@ dependencies {
 
 > **Note:** The Flutter plugin compiles against `android-rokt-kit` but does not force it as a transitive dependency. Apps that use Rokt must add `android-rokt-kit` explicitly, matching the version of `android-core`. Without it, non-Rokt mParticle APIs continue to work, but Rokt method channel calls return an error.
 
+> **Embedded Rokt offers on Android:** `RoktLayout` requires your Android host `Activity` to extend `FlutterFragmentActivity` (or another `ComponentActivity`, such as `FragmentActivity` or a Compose add-to-app host), because embedded Rokt views need the lifecycle, saved-state, and view-model owners that `ComponentActivity` provides. In any other `Activity` (such as the default `FlutterActivity`), the plugin logs an error and skips the embedded offer instead of crashing.
+
+```kotlin
+import io.flutter.embedding.android.FlutterFragmentActivity
+
+class MainActivity : FlutterFragmentActivity()
+```
+
 2. Grab your mParticle key and secret from [your workspace's dashboard](https://app.mparticle.com/setup/inputs/apps) and construct an `MParticleOptions` object.
 
 3. Call `start` from the `onCreate` method of your app's `Application` class. It's crucial that the SDK be started here for proper session management. If you don't already have an `Application` class, create it and then specify its fully-qualified name in the `<application>` tag of your app's `AndroidManifest.xml`.
@@ -375,7 +383,7 @@ MparticleFlutterSdk? mpInstance = await MparticleFlutterSdk.getInstance();
 - `selectShoppableAds(...)` (iOS implementation; Android no-op for parity; web unsupported)
 - `purchaseFinalized(...)` (iOS)
 
-Subscribe to events for a placement identifier before selecting placements:
+Subscribe to events for a placement identifier before selecting placements (on Android, embedded `RoktLayout` offers require `FlutterFragmentActivity` or another `ComponentActivity`; see [Android](#Android)):
 
 ```dart
 mpInstance?.rokt.events('MSDKEmbeddedLayout', (event) {

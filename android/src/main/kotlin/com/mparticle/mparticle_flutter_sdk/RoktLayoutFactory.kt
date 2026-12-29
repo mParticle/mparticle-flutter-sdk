@@ -17,9 +17,23 @@ class RoktLayoutFactory(
         viewId: Int,
         args: Any?,
     ): PlatformView {
-        val roktLayout = RoktLayout(context, messenger, viewId)
-        roktLayout.layout?.let { layout ->
-            nativeViews[viewId] = layout
+        var createdLayout: RoktEmbeddedView? = null
+        val roktLayout =
+            RoktLayout(
+                context = context,
+                messenger = messenger,
+                viewId = viewId,
+                onDispose = {
+                    if (createdLayout != null && nativeViews[viewId] === createdLayout) {
+                        nativeViews.remove(viewId)
+                    }
+                },
+            )
+        createdLayout = roktLayout.layout
+        if (createdLayout != null) {
+            nativeViews[viewId] = createdLayout
+        } else {
+            nativeViews.remove(viewId)
         }
         return roktLayout
     }
