@@ -174,11 +174,15 @@ class MparticleFlutterSdk {
     return await _channel.invokeMethod('isKitActive', {'kitId': kit});
   }
 
-    /// Placeholders are attached to be passed to Rokt Execute
-  void attachPlaceholder({required int id, required String name}) {
+  static void _registerPlaceholder({required int id, required String name}) {
     // Prevent duplicate placeholders with same name
     _placeholders.removeWhere((key, value) => value == name);
     _placeholders[id] = name;
+  }
+
+    /// Placeholders are attached to be passed to Rokt Execute
+  void attachPlaceholder({required int id, required String name}) {
+    _registerPlaceholder(id: id, name: name);
   }
 
   /// Clears all placeholders. Used for testing.

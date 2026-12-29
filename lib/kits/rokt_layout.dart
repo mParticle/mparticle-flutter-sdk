@@ -91,12 +91,17 @@ class _RoktContainerState extends State<RoktLayout>
   }
 
   void _onPlatformViewCreated(int id) {
-    MparticleFlutterSdk.getInstance().then((value) => value?.attachPlaceholder(id: id, name: widget.placeholderName));
-
+    if (!mounted) {
+      return;
+    }
     _layoutController = LayoutController(
         id: id,
         sizeChangeCallback: _changeHeight,
         paddingChangeCallback: _changePadding);
+    MparticleFlutterSdk._registerPlaceholder(
+      id: id,
+      name: widget.placeholderName,
+    );
     widget.onLayoutCreated();
   }
 }
