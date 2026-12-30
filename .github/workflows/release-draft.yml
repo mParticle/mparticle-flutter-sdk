@@ -100,6 +100,7 @@ jobs:
           add-paths: |
             VERSION
             pubspec.yaml
+            example/pubspec.lock
             ios/mparticle_flutter_sdk/Sources/mparticle_flutter_sdk/MparticleFlutterSdkPlugin.swift
             CHANGELOG.md
           commit-message: "chore: Prepare release ${{ steps.bump-version.outputs.new_version }}"
