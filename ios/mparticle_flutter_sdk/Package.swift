@@ -32,5 +32,12 @@ let package = Package(
                 .product(name: "RoktContracts", package: "rokt-contracts-apple"),
             ]
         ),
+        .testTarget(
+            name: "mparticle_flutter_sdkTests",
+            dependencies: [
+                "mparticle_flutter_sdk",
+                .product(name: "RoktContracts", package: "rokt-contracts-apple"),
+            ]
+        ),
     ]
 )

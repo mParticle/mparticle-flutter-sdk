@@ -36,34 +36,7 @@ class RoktEventHandler(private val messenger: BinaryMessenger) {
         val job = owner.lifecycleScope.launch {
             owner.lifecycle.repeatOnLifecycle(Lifecycle.State.CREATED) {
                 events.collect { event ->
-                    val params = mutableMapOf<String, String>()
-
-                    params["event"] = event::class.simpleName ?: "RoktEvent"
-                    event.placementId?.let { params["placementId"] = it }
-
-                    when (event) {
-                        is RoktEvent.InitComplete -> {
-                            params["status"] = event.success.toString()
-                        }
-                        is RoktEvent.OpenUrl -> {
-                            params["url"] = event.url
-                        }
-                        is RoktEvent.CartItemInstantPurchase -> {
-                            params["cartItemId"] = event.cartItemId
-                            params["catalogItemId"] = event.catalogItemId
-                            params["currency"] = event.currency
-                            params["description"] = event.description
-                            params["linkedProductId"] = event.linkedProductId
-                            params["totalPrice"] = event.totalPrice.toString()
-                            params["quantity"] = event.quantity.toString()
-                            params["unitPrice"] = event.unitPrice.toString()
-                        }
-                        else -> {
-                            // No custom parameters needed for other events
-                        }
-                    }
-
-                    identifier?.let { params["identifier"] = it }
+                    val params = roktEventParams(event, identifier)
                     eventListeners.values.flatten().forEach { listener -> listener.success(params) }
                 }
             }
@@ -97,22 +70,84 @@ class RoktEventHandler(private val messenger: BinaryMessenger) {
         )
     }
 
-    private val RoktEvent.placementId: String?
-        get() = when (this) {
-            is RoktEvent.FirstPositiveEngagement -> identifier
-            is RoktEvent.OfferEngagement -> identifier
-            is RoktEvent.PlacementClosed -> identifier
-            is RoktEvent.PlacementCompleted -> identifier
-            is RoktEvent.PlacementFailure -> identifier
-            is RoktEvent.PlacementInteractive -> identifier
-            is RoktEvent.PlacementReady -> identifier
-            is RoktEvent.PositiveEngagement -> identifier
-            is RoktEvent.OpenUrl -> identifier
-            is RoktEvent.CartItemInstantPurchase -> identifier
-            else -> null
-        }
-
     companion object {
         private const val EVENT_CHANNEL_NAME = "MPRoktEvents"
     }
+}
+
+internal fun roktEventParams(event: RoktEvent, identifier: String? = null): MutableMap<String, String> {
+    val params = mutableMapOf<String, String>()
+
+    val placementId: String? = when (event) {
+        is RoktEvent.ShowLoadingIndicator -> {
+            params["event"] = "ShowLoadingIndicator"
+            null
+        }
+        is RoktEvent.HideLoadingIndicator -> {
+            params["event"] = "HideLoadingIndicator"
+            null
+        }
+        is RoktEvent.FirstPositiveEngagement -> {
+            params["event"] = "FirstPositiveEngagement"
+            event.identifier
+        }
+        is RoktEvent.OfferEngagement -> {
+            params["event"] = "OfferEngagement"
+            event.identifier
+        }
+        is RoktEvent.PlacementClosed -> {
+            params["event"] = "PlacementClosed"
+            event.identifier
+        }
+        is RoktEvent.PlacementCompleted -> {
+            params["event"] = "PlacementCompleted"
+            event.identifier
+        }
+        is RoktEvent.PlacementFailure -> {
+            params["event"] = "PlacementFailure"
+            event.identifier
+        }
+        is RoktEvent.PlacementInteractive -> {
+            params["event"] = "PlacementInteractive"
+            event.identifier
+        }
+        is RoktEvent.PlacementReady -> {
+            params["event"] = "PlacementReady"
+            event.identifier
+        }
+        is RoktEvent.PositiveEngagement -> {
+            params["event"] = "PositiveEngagement"
+            event.identifier
+        }
+        is RoktEvent.InitComplete -> {
+            params["event"] = "InitComplete"
+            params["status"] = event.success.toString()
+            null
+        }
+        is RoktEvent.OpenUrl -> {
+            params["event"] = "OpenUrl"
+            params["url"] = event.url
+            event.identifier
+        }
+        is RoktEvent.CartItemInstantPurchase -> {
+            params["event"] = "CartItemInstantPurchase"
+            params["cartItemId"] = event.cartItemId
+            params["catalogItemId"] = event.catalogItemId
+            params["currency"] = event.currency
+            params["description"] = event.description
+            params["linkedProductId"] = event.linkedProductId
+            params["totalPrice"] = event.totalPrice.toString()
+            params["quantity"] = event.quantity.toString()
+            params["unitPrice"] = event.unitPrice.toString()
+            event.identifier
+        }
+        else -> {
+            params["event"] = "Unknown"
+            null
+        }
+    }
+
+    placementId?.let { params["placementId"] = it }
+    identifier?.let { params["identifier"] = it }
+    return params
 }

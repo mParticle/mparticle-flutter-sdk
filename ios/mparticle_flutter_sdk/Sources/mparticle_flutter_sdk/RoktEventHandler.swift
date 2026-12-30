@@ -73,43 +73,7 @@ class RoktEventHandler: NSObject, FlutterStreamHandler {
         }
 
         MParticle.sharedInstance().rokt.events(identifier) { event in
-            var params: [String: String] = [:]
-
-            params["event"] = String(describing: type(of: event)).replacingOccurrences(of: "Rokt", with: "").replacingOccurrences(of: "Event", with: "")
-            params["identifier"] = identifier
-
-            if let placementId = event.roktPlacementId {
-                params["placementId"] = placementId
-            }
-            
-            switch event {
-            case let initCompleteEvent as RoktEvent.InitComplete:
-                params["status"] = initCompleteEvent.success ? "true" : "false"
-            case let openUrlEvent as RoktEvent.OpenUrl:
-                params["url"] = openUrlEvent.url
-            case let cartItemInstantPurchaseEvent as RoktEvent.CartItemInstantPurchase:
-                params["cartItemId"] = cartItemInstantPurchaseEvent.cartItemId
-                params["catalogItemId"] = cartItemInstantPurchaseEvent.catalogItemId
-                params["currency"] = cartItemInstantPurchaseEvent.currency
-                params["description"] = cartItemInstantPurchaseEvent.description
-                params["linkedProductId"] = cartItemInstantPurchaseEvent.linkedProductId
-                params["totalPrice"] = cartItemInstantPurchaseEvent.totalPrice?.stringValue
-                params["quantity"] = cartItemInstantPurchaseEvent.quantity?.stringValue
-                params["unitPrice"] = cartItemInstantPurchaseEvent.unitPrice?.stringValue
-            case let initiatedEvent as RoktEvent.CartItemInstantPurchaseInitiated:
-                params["cartItemId"] = initiatedEvent.cartItemId
-                params["catalogItemId"] = initiatedEvent.catalogItemId
-            case let failureEvent as RoktEvent.CartItemInstantPurchaseFailure:
-                params["cartItemId"] = failureEvent.cartItemId
-                params["catalogItemId"] = failureEvent.catalogItemId
-                params["error"] = failureEvent.error
-            case let devicePayEvent as RoktEvent.CartItemDevicePay:
-                params["cartItemId"] = devicePayEvent.cartItemId
-                params["catalogItemId"] = devicePayEvent.catalogItemId
-                params["paymentProvider"] = devicePayEvent.paymentProvider
-            default:
-                break
-            }
+            let params = RoktEventHandler.eventParams(for: event, identifier: identifier)
 
             let allSinks = self.eventQueue.sync {
                 return Array(self.eventListeners.values.joined())
@@ -122,26 +86,83 @@ class RoktEventHandler: NSObject, FlutterStreamHandler {
             }
         }
     }
-}
 
-private extension RoktEvent {
-    var roktPlacementId: String? {
-        switch self {
-        case let event as RoktEvent.FirstPositiveEngagement: return event.identifier
-        case let event as RoktEvent.OfferEngagement: return event.identifier
-        case let event as RoktEvent.PlacementClosed: return event.identifier
-        case let event as RoktEvent.PlacementCompleted: return event.identifier
-        case let event as RoktEvent.PlacementFailure: return event.identifier
-        case let event as RoktEvent.PlacementInteractive: return event.identifier
-        case let event as RoktEvent.PlacementReady: return event.identifier
-        case let event as RoktEvent.PositiveEngagement: return event.identifier
-        case let event as RoktEvent.OpenUrl: return event.identifier
-        case let event as RoktEvent.CartItemInstantPurchase: return event.identifier
-        case let event as RoktEvent.CartItemInstantPurchaseInitiated: return event.identifier
-        case let event as RoktEvent.CartItemInstantPurchaseFailure: return event.identifier
-        case let event as RoktEvent.InstantPurchaseDismissal: return event.identifier
-        case let event as RoktEvent.CartItemDevicePay: return event.identifier
-        default: return nil
+    static func eventParams(for event: RoktEvent, identifier: String) -> [String: String] {
+        var params: [String: String] = ["identifier": identifier]
+
+        switch event {
+        case is RoktEvent.ShowLoadingIndicator:
+            params["event"] = "ShowLoadingIndicator"
+        case is RoktEvent.HideLoadingIndicator:
+            params["event"] = "HideLoadingIndicator"
+        case let e as RoktEvent.FirstPositiveEngagement:
+            params["event"] = "FirstPositiveEngagement"
+            params["placementId"] = e.identifier
+        case let e as RoktEvent.OfferEngagement:
+            params["event"] = "OfferEngagement"
+            params["placementId"] = e.identifier
+        case let e as RoktEvent.PlacementClosed:
+            params["event"] = "PlacementClosed"
+            params["placementId"] = e.identifier
+        case let e as RoktEvent.PlacementCompleted:
+            params["event"] = "PlacementCompleted"
+            params["placementId"] = e.identifier
+        case let e as RoktEvent.PlacementFailure:
+            params["event"] = "PlacementFailure"
+            params["placementId"] = e.identifier
+        case let e as RoktEvent.PlacementInteractive:
+            params["event"] = "PlacementInteractive"
+            params["placementId"] = e.identifier
+        case let e as RoktEvent.PlacementReady:
+            params["event"] = "PlacementReady"
+            params["placementId"] = e.identifier
+        case let e as RoktEvent.PositiveEngagement:
+            params["event"] = "PositiveEngagement"
+            params["placementId"] = e.identifier
+        case let e as RoktEvent.InitComplete:
+            params["event"] = "InitComplete"
+            params["status"] = e.success ? "true" : "false"
+        case let e as RoktEvent.OpenUrl:
+            params["event"] = "OpenUrl"
+            params["placementId"] = e.identifier
+            params["url"] = e.url
+        case is RoktEvent.EmbeddedSizeChanged:
+            params["event"] = "EmbeddedSizeChanged"
+        case let e as RoktEvent.CartItemInstantPurchase:
+            params["event"] = "CartItemInstantPurchase"
+            params["placementId"] = e.identifier
+            params["cartItemId"] = e.cartItemId
+            params["catalogItemId"] = e.catalogItemId
+            params["currency"] = e.currency
+            params["description"] = e.description
+            params["linkedProductId"] = e.linkedProductId
+            params["totalPrice"] = e.totalPrice?.stringValue
+            params["quantity"] = e.quantity?.stringValue
+            params["unitPrice"] = e.unitPrice?.stringValue
+        case let e as RoktEvent.CartItemInstantPurchaseInitiated:
+            params["event"] = "CartItemInstantPurchaseInitiated"
+            params["placementId"] = e.identifier
+            params["cartItemId"] = e.cartItemId
+            params["catalogItemId"] = e.catalogItemId
+        case let e as RoktEvent.CartItemInstantPurchaseFailure:
+            params["event"] = "CartItemInstantPurchaseFailure"
+            params["placementId"] = e.identifier
+            params["cartItemId"] = e.cartItemId
+            params["catalogItemId"] = e.catalogItemId
+            params["error"] = e.error
+        case let e as RoktEvent.InstantPurchaseDismissal:
+            params["event"] = "InstantPurchaseDismissal"
+            params["placementId"] = e.identifier
+        case let e as RoktEvent.CartItemDevicePay:
+            params["event"] = "CartItemDevicePay"
+            params["placementId"] = e.identifier
+            params["cartItemId"] = e.cartItemId
+            params["catalogItemId"] = e.catalogItemId
+            params["paymentProvider"] = e.paymentProvider
+        default:
+            params["event"] = "Unknown"
         }
+
+        return params
     }
 }
